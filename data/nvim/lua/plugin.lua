@@ -254,6 +254,15 @@ require('lazy').setup({
 		config = function()
 			local presets = require("markview.presets");
 			local cfg = vim.deepcopy(presets.no_nerd_fonts);
+			-- 줄바꿈 보정(wrap support)은 한글(2칸 문자)과 inline code 숨김 폭을 잘못 계산해서
+			-- 줄 중간에 빈칸을 끼워 넣어요. 보정을 끄고 Neovim 기본 줄바꿈을 써요.
+			cfg = vim.tbl_deep_extend("force", cfg, {
+				markdown = {
+					list_items = { wrap = false },
+					block_quotes = { wrap = false },
+					headings = { org_indent_wrap = false },
+				},
+			});
 			cfg.markdown_inline.hyperlinks.default = function(_, item)
 				-- Keep journal markers such as [완료][🧹] visible in preview.
 				local reference = item.text and item.text[1] and item.text[1]:match("^%[[^%]]+%]%[([^%]]+)%]$")
