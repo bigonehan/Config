@@ -1,4 +1,4 @@
 #!/usr/bin/env fish
 
-command nf $argv </dev/null
+node /home/tree/extensions/manage_notify/src/notify.mjs $argv </dev/null
 exit $status

@@ -1,0 +1,15 @@
+# Config/data 항목 → 기기 설정 위치(HOME 기준). sync.sh가 읽는다. 탭으로 구분.
+data/zellij	.config/zellij
+data/nvim	.config/nvim
+data/joshuto	.config/joshuto
+data/tmuxinator	.config/tmuxinator
+data/zed	.config/zed
+data/starship/starship.toml	.config/starship.toml
+data/tmux/tmux.conf	.config/tmux/tmux.conf
+data/tmuxai/config.yaml	.config/tmuxai/config.yaml
+data/fish/config.fish	.config/fish/config.fish
+data/fish/fish_plugins	.config/fish/fish_plugins
+data/fish/conf.d	.config/fish/conf.d
+data/fish/functions	.config/fish/functions
+data/fish/completions	.config/fish/completions
+data/bin/zellij	.local/bin/zellij

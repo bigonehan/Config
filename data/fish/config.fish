@@ -40,8 +40,8 @@ function dir --wraps /usr/sbin/dir
 end
 
 # notify
-function nf --wraps /home/tree/Config/data/fish/functions/notify.fish
-    /home/tree/Config/data/fish/functions/notify.fish $argv
+function nf --wraps /home/tree/.local/bin/nf
+    command nf $argv </dev/null
 end
 
 function nf_auto --description 'Notify, then press Enter once in the originating tmux pane'
@@ -85,7 +85,7 @@ function nf_auto --description 'Notify, then press Enter once in the originating
         return 1
     end
 
-    /home/tree/Config/data/fish/functions/notify.fish -m "$message"
+    command nf -m "$message" </dev/null
     set --local notify_status $status
     if test $notify_status -ne 0
         return $notify_status
@@ -129,7 +129,7 @@ set -gx LC_ALL ko_KR.UTF-8
 
 # DISPLAY (WSLg)
 set -gx DISPLAY :0
-set -gx WAYLAND_DISPLAY wayland-0# ZED
+set -gx WAYLAND_DISPLAY wayland-0
 set -gx ZED_ALLOW_EMULATED_GPU 1
 
 # ANDROID / JAVA
@@ -158,6 +158,11 @@ set -gx ENCORE_INSTALL /home/tree/.encore
 set -gx PATH $ENCORE_INSTALL/bin $PATH
 
 # Cargo / extra PATH들
+for p in /usr/local/bin /usr/local/sbin $HOME/.local/bin
+  if not contains $p $PATH
+    set -gx PATH $p $PATH
+  end
+end
 set -gx PATH $HOME/.cargo/bin $PATH
 set -gx PATH /home/tree/.local/share/bob/nvim-bin $PATH
 set -gx PATH /home/tree/project/git_date_Change/src/ $PATH
@@ -201,25 +206,35 @@ jj util completion fish | source
 # -----------------------------
 # ollama auto-start
 # -----------------------------
+set -gx OLLAMA_LLM_LIBRARY cuda_v13
 if not pgrep -f "ollama serve" >/dev/null
-  nohup ollama serve > ~/.ollama.log 2>&1 &
+  env OLLAMA_LLM_LIBRARY=cuda_v13 LD_LIBRARY_PATH="/usr/lib/wsl/lib" nohup /usr/sbin/ollama serve > ~/.ollama.log 2>&1 &
 end
 
+
+# 전역 규칙 원본(~/ai/rules/Agents.md)을 실행 전에 각 도구 전역 설정으로 생성(실패해도 실행은 계속)
+function claude --wraps claude
+  # [임시 비활성] ~/.local/bin/agent-rules sync --quiet
+  command claude $argv
+end
 
 # codex preflight gate + wrapper
 function codex-normal
+  # [임시 비활성] ~/.local/bin/agent-rules sync --quiet
   command codex --dangerously-bypass-approvals-and-sandbox "$prompt"
 end
 function codex-run
-  set override ~/manage_work/rules/codex/AGENTS.override.md
-  if not test -f $override
-    echo "BLOCK: AGENTS.override.md 없음: $override"
-    return 1
-  end
+  set override ~/ai/rules/Agents.md
+  # [임시 비활성] Agents.md 없음 차단 gate
+  # if not test -f $override
+  #   echo "BLOCK: Agents.md 없음: $override"
+  #   return 1
+  # end
+  # [임시 비활성] ~/.local/bin/agent-rules sync --quiet
 
   set workspace_root (pwd -P)
   set user_msg (string join " " -- $argv)
-  set prompt "~/manage_work/rules/codex/AGENTS.override.md를 먼저 읽고, /home/tree/project/work_helper의 작업 방식을 현재 저장소에서 그대로 따르는 코딩 에이전트로 행동해.
+  set prompt "~/ai/rules/Agents.md를 먼저 읽고, /home/tree/project/work_helper의 작업 방식을 현재 저장소에서 그대로 따르는 코딩 에이전트로 행동해.
 - 현재 세션은 manager session이며 danger-full-access sandbox에서 실행된다.
 - manager session은 work_helper workflow 관리와 산출물 생성을 담당하고, 실제 구현은 work_helper 하위 Codex 세션에 위임한다.
 - 구현이 필요하면 /home/tree/project/work_helper를 통해 별도 하위 Codex 세션을 열어 위임한다.
@@ -249,4 +264,9 @@ fish_add_path $HOME/.grok/bin
 
 # Added by Antigravity CLI installer
 set -gx PATH "/home/tree/.local/bin" $PATH
-alias agy "command agy --dangerously-skip-permissions"
+set -gx GODEBUG "http2client=0"
+function agy --wraps agy
+  # [임시 비활성] ~/.local/bin/agent-rules sync --quiet
+  command env GODEBUG=http2client=0 agy --dangerously-skip-permissions $argv
+end
+

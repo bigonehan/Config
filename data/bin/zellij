@@ -1,0 +1,5 @@
+#!/bin/sh
+# Seed the local StageBar grants before the Zellij server loads its layout.
+set -e
+[ -x "$HOME/.local/bin/stagebar" ] && "$HOME/.local/bin/stagebar" ensure-permissions
+exec /usr/bin/zellij "$@"
