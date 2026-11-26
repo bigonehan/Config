@@ -50,7 +50,7 @@ MW=$HOME/manage_work
 MW_REPO=${MW_REPO:-$(git -C "$CONFIG" remote get-url origin | sed 's#/Config\(\.git\)\{0,1\}$#/manage_work.git#; s#:Config\(\.git\)\{0,1\}$#:manage_work.git#')}
 if [ ! -d "$MW/.git" ]; then
   todo "manage_work clone → ~/manage_work"
-  [ $apply = 1 ] && { git clone -q "$MW_REPO" "$MW" || warn "manage_work clone 실패"; }
+  [ $apply = 1 ] && { git clone -q -b "${MW_BRANCH:-main}" "$MW_REPO" "$MW" || warn "manage_work clone 실패"; }
 elif [ -n "$(git -C "$MW" status --porcelain --untracked-files=no)" ]; then
   note "manage_work 작업 중 변경 있음 → pull 건너뜀"
 else
@@ -87,7 +87,8 @@ if command -v zellij >/dev/null; then
   have=$(zellij --version | awk '{print $2}')
   plugin=$HOME/manage_work/tools/plugin/zellij_manage_work
   want=$(awk '/^name = "zellij-tile"$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' "$plugin/Cargo.lock" 2>/dev/null)
-  [ -n "$want" ] && [ "$have" != "$want" ] && warn "zellij $have, 플러그인은 $want용 → zellij를 $want로 맞추기"
+  # 플러그인 API는 0.x.y의 x까지 같으면 호환 → 패치 버전 차이는 무시
+  [ -n "$want" ] && [ "${have%.*}" != "${want%.*}" ] && warn "zellij $have, 플러그인은 $want용 → zellij를 ${want%.*}.x로 맞추기"
   if [ -d "$plugin" ]; then
     bin=$HOME/.local/bin/stagebar
     if [ ! -x "$bin" ] || [ -n "$(find "$plugin/src" "$plugin/Cargo.toml" -newer "$bin" 2>/dev/null | head -1)" ]; then

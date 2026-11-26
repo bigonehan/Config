@@ -202,7 +202,7 @@ function up
 end
 
 # jujutsu setup 
-jj util completion fish | source
+command -q jj; and jj util completion fish | source
 # -----------------------------
 # ollama auto-start
 # -----------------------------
