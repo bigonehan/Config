@@ -115,6 +115,9 @@ dist
 # Added by cargo
 
 /target
+data/zellij/state/
+data/zellij/plugins/*.bak*
+
 
 
 # Added by cargo

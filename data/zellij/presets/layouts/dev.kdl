@@ -1,0 +1,13 @@
+layout {
+    tab name="{{TAB_NAME}}" {
+        pane size=1 borderless=true { plugin location="stage-top"; }
+        pane split_direction="vertical" {
+            pane size="73%" focus=true
+            pane split_direction="horizontal" {
+                pane size="17%" name="Dev server" cwd="{{CWD}}" command="bun" { args "run" "dev"; }
+                pane name="Project shell" cwd="{{CWD}}"
+            }
+        }
+        pane size=1 borderless=true { plugin location="compact-bar"; }
+    }
+}

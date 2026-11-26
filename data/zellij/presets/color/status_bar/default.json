@@ -1,0 +1,20 @@
+{
+  "bar_bg": "#232136",
+  "default_text": "#D7D5E8",
+  "top_bg": "#FFFFFF",
+  "top_fg": "#787878",
+  "top_muted": "#AAAAAA",
+  "top_focused_fg": "#282828",
+  "normal": "#89BED2",
+  "locked": "#E06C75",
+  "pane": "#98C379",
+  "tab": "#E5C07B",
+  "session": "#ABB2BF",
+  "resize": "#D19A66",
+  "move": "#C678DD",
+  "scroll": "#56B6C2",
+  "search": "#61AFEF",
+  "rename": "#FF79C6",
+  "tmux": "#BE8C5A",
+  "prompt": "#ABB2BF"
+}

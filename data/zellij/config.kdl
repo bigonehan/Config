@@ -4,10 +4,10 @@
 plugins {
     about location="zellij:about"
     compact-bar location="file:/home/tree/.config/zellij/plugins/zellij_stage_bar.wasm" {
-        cwd "/home/tree/manage_work"
+        cwd "/home/tree/Config/data/zellij"
     }
     stage-top location="file:/home/tree/.config/zellij/plugins/zellij_stage_bar.wasm" {
-        cwd "/home/tree/manage_work"
+        cwd "/home/tree/Config/data/zellij"
         role "top"
     }
     configuration location="zellij:configuration"
@@ -495,6 +495,15 @@ stacked_pane_list_orientation "horizontal"
 // default is true
 // mode_hints_when_bars_hidden false
 keybinds preset="default" {
+    shared_except "locked" {
+        unbind "Ctrl n"
+        bind "Alt Left" { GoToPreviousTab; }
+        bind "Alt Right" { GoToNextTab; }
+        bind "Alt Up" { FocusPreviousPane; }
+        bind "Alt Down" { FocusNextPane; }
+        bind "Alt Shift Left" { MoveTab "Left"; }
+        bind "Alt Shift Right" { MoveTab "Right"; }
+    }
     normal {
         bind "Ctrl n" { SwitchToMode "Tab"; }
         bind "Ctrl x" { SwitchToMode "Resize"; }
@@ -505,17 +514,19 @@ keybinds preset="default" {
         bind "Shift p" { MovePaneBackwards; }
         bind "p" {
             SwitchToMode "Normal"
-            MessagePlugin "file:/home/tree/.config/zellij/plugins/zellij_project_layout.wasm" {
+            MessagePlugin "file:/home/tree/.config/zellij/plugins/zellij_stage_bar.wasm" {
                 name "project-layout"
-                floating true
+                payload "dev"
             }
         }
     }
     resize {
+        bind "Ctrl x" { SwitchToMode "Normal"; }
         bind "t" { CloseTab; SwitchToMode "Normal"; }
         bind "p" { CloseFocus; SwitchToMode "Normal"; }
     }
     tab {
+        bind "Ctrl n" { SwitchToMode "Normal"; }
         unbind "r"
         bind "t" { NewTab; SwitchToMode "Normal"; }
         bind "p" { NewPane "stacked"; SwitchToMode "Normal"; }
@@ -527,12 +538,6 @@ keybinds preset="default" {
     }
     shared_except "locked" "renametab" {
         bind "Ctrl ." { SwitchToMode "RenameTab"; TabNameInput 0; }
-    }
-    shared_except "locked" {
-        bind "Alt Up" { FocusPreviousPane; }
-        bind "Alt Down" { FocusNextPane; }
-        bind "Alt Shift Left" { MoveTab "Left"; }
-        bind "Alt Shift Right" { MoveTab "Right"; }
     }
 }
 show_startup_tips false
