@@ -1,12 +1,17 @@
-"/home/tree/.config/zellij/plugins/zellij_project_layout.wasm" {
+"/home/tree/Config/data/zellij/plugins/zellij_stage_bar.wasm" {
+    ChangeApplicationState
     ReadApplicationState
     RunCommands
+}
+"/home/tree/.config/zellij/plugins/zellij_project_layout.wasm" {
+    RunCommands
+    ReadApplicationState
     ChangeApplicationState
 }
-"/home/tree/Config/data/zellij/plugins/zellij_stage_bar.wasm" {
+"file:/home/tree/.config/zellij/plugins/zellij_stage_bar.wasm" {
+    RunCommands
     ReadApplicationState
     ChangeApplicationState
-    RunCommands
 }
 "/home/tree/.config/zellij/plugins/zellij_stage_bar.wasm" {
     ChangeApplicationState
