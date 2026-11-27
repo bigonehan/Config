@@ -48,7 +48,9 @@ done < "$CONFIG/links.tsv"
 MW=$HOME/manage_work
 # Config를 받은 주소·인증 방식 그대로 같은 계정의 manage_work를 받는다.
 MW_REPO=${MW_REPO:-$(git -C "$CONFIG" remote get-url origin | sed 's#/Config\(\.git\)\{0,1\}$#/manage_work.git#; s#:Config\(\.git\)\{0,1\}$#:manage_work.git#')}
-if [ ! -d "$MW/.git" ]; then
+if [ "${CONFIG_SKIP_MANAGE_WORK_UPDATE:-0}" = 1 ]; then
+  note "manage_work 저장소 갱신을 건너뜀"
+elif [ ! -d "$MW/.git" ]; then
   todo "manage_work clone → ~/manage_work"
   [ $apply = 1 ] && { git clone -q -b "${MW_BRANCH:-main}" "$MW_REPO" "$MW" || warn "manage_work clone 실패"; }
 elif [ -n "$(git -C "$MW" status --porcelain --untracked-files=no)" ]; then
