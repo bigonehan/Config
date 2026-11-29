@@ -1,4 +1,13 @@
+"file:/home/tree/Config/data/zellij/plugins/zellij_stage_bar.wasm" {
+    OpenTerminalsOrPlugins
+    ReadCliPipes
+    RunCommands
+    ChangeApplicationState
+    ReadApplicationState
+}
 "/home/tree/Config/data/zellij/plugins/zellij_stage_bar.wasm" {
+    OpenTerminalsOrPlugins
+    ReadCliPipes
     ChangeApplicationState
     ReadApplicationState
     RunCommands
@@ -9,11 +18,15 @@
     ChangeApplicationState
 }
 "file:/home/tree/.config/zellij/plugins/zellij_stage_bar.wasm" {
+    OpenTerminalsOrPlugins
+    ReadCliPipes
     RunCommands
     ReadApplicationState
     ChangeApplicationState
 }
 "/home/tree/.config/zellij/plugins/zellij_stage_bar.wasm" {
+    OpenTerminalsOrPlugins
+    ReadCliPipes
     ChangeApplicationState
     RunCommands
     ReadApplicationState
