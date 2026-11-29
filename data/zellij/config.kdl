@@ -10,6 +10,10 @@ plugins {
         cwd "/home/tree/Config/data/zellij"
         role "top"
     }
+    stage-tabs location="file:/home/tree/.config/zellij/plugins/zellij_stage_bar.wasm" {
+        cwd "/home/tree/Config/data/zellij"
+        role "tabs"
+    }
     configuration location="zellij:configuration"
     context-menu location="zellij:context-menu"
     filepicker location="zellij:strider" {
@@ -34,6 +38,7 @@ plugins {
 // eg. "file:/path/to/my-plugin.wasm"
 // eg. "https://example.com/my-plugin.wasm"
 load_plugins {
+    stage-tabs
     zellij:bars {
         role "link"
     }
@@ -524,6 +529,16 @@ keybinds preset="default" {
         bind "Ctrl x" { SwitchToMode "Normal"; }
         bind "t" { CloseTab; SwitchToMode "Normal"; }
         bind "p" { CloseFocus; SwitchToMode "Normal"; }
+    }
+    scroll {
+        bind "F1" {
+            MessagePlugin { name "save-tabs"; }
+            SwitchToMode "Normal"
+        }
+        bind "F2" {
+            MessagePlugin { name "restore-tabs"; }
+            SwitchToMode "Normal"
+        }
     }
     tab {
         bind "Ctrl n" { SwitchToMode "Normal"; }
