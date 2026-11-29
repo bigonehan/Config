@@ -532,11 +532,11 @@ keybinds preset="default" {
     }
     scroll {
         bind "F1" {
-            MessagePlugin { name "save-tabs"; }
+            MessagePlugin "stage-tabs" { name "save-tabs"; }
             SwitchToMode "Normal"
         }
         bind "F2" {
-            MessagePlugin { name "restore-tabs"; }
+            MessagePlugin "stage-tabs" { name "restore-tabs"; }
             SwitchToMode "Normal"
         }
     }
