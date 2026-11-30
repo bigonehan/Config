@@ -40,10 +40,6 @@ function dir --wraps /usr/sbin/dir
 end
 
 # notify
-function nf --wraps /home/tree/.local/bin/nf
-    command nf $argv </dev/null
-end
-
 function nf_auto --description 'Notify, then press Enter once in the originating tmux pane'
     set --local message 'Codex input required: choose next action'
     set --local delay_seconds 5
