@@ -501,7 +501,7 @@ stacked_pane_list_orientation "horizontal"
 // mode_hints_when_bars_hidden false
 keybinds preset="default" {
     shared_except "locked" {
-        unbind "Ctrl n"
+        unbind "Ctrl n" "Alt n"
         bind "Alt Left" { GoToPreviousTab; }
         bind "Alt Right" { GoToNextTab; }
         bind "Alt Up" { FocusPreviousPane; }
@@ -513,7 +513,7 @@ keybinds preset="default" {
         bind "Alt Shift Right" { MoveTab "Right"; }
     }
     normal {
-        bind "Ctrl n" { SwitchToMode "Tab"; }
+        bind "Ctrl n" "Alt n" { SwitchToMode "Tab"; }
         bind "Ctrl x" { SwitchToMode "Resize"; }
         bind "Ctrl l" { SwitchToMode "Move"; }
     }
@@ -544,7 +544,7 @@ keybinds preset="default" {
         }
     }
     tab {
-        bind "Ctrl n" { SwitchToMode "Normal"; }
+        bind "Ctrl n" "Alt n" { SwitchToMode "Normal"; }
         unbind "r"
         bind "t" { NewTab; SwitchToMode "Normal"; }
         bind "p" { NewPane "stacked"; SwitchToMode "Normal"; }
