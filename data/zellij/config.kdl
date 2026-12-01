@@ -507,6 +507,8 @@ keybinds preset="default" {
         bind "Alt Up" { FocusPreviousPane; }
         bind "Alt Down" { FocusNextPane; }
         bind "Alt Shift Up" { MessagePlugin "stage-tabs" { name "focus-waiting"; }; }
+        bind "Ctrl 1" { MessagePlugin "stage-tabs" { name "focus-waiting-previous"; }; }
+        bind "Ctrl 2" { MessagePlugin "stage-tabs" { name "focus-waiting"; }; }
         bind "Alt Shift Left" { MoveTab "Left"; }
         bind "Alt Shift Right" { MoveTab "Right"; }
     }
