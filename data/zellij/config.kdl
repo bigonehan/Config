@@ -513,7 +513,7 @@ keybinds preset="default" {
         bind "Alt Shift Right" { MoveTab "Right"; }
     }
     normal {
-        bind "Ctrl n" "Alt n" { SwitchToMode "Tab"; }
+        bind "Ctrl n" { SwitchToMode "Tab"; }
         bind "Ctrl x" { SwitchToMode "Resize"; }
         bind "Ctrl l" { SwitchToMode "Move"; }
     }
@@ -544,11 +544,11 @@ keybinds preset="default" {
         }
     }
     tab {
-        bind "Ctrl n" "Alt n" { SwitchToMode "Normal"; }
+        bind "Ctrl n" { SwitchToMode "Normal"; }
         unbind "r"
         bind "t" { NewTab; SwitchToMode "Normal"; }
         bind "p" { NewPane "stacked"; SwitchToMode "Normal"; }
-        bind "h" { NewPane "Right"; SwitchToMode "Normal"; }
+        bind "h" "v" { NewPane "Right"; SwitchToMode "Normal"; }
     }
     renametab {
         bind "Ctrl ." { UndoRenameTab; SwitchToMode "Normal"; }
