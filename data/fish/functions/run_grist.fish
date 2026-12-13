@@ -73,11 +73,16 @@ function run_grist --description 'Start the web Grist collection Vite server and
         end
     end
 
-    # 기동 안내 대신 실제 응답을 표시하고 오류 출력은 터미널에 남긴다.
+    # setsid가 그룹 리더로 실행돼 자식을 남기고 종료하면 $last_pid로 서버를 추적할 수 없다.
+    set -l job_control interactive
+    status is-full-job-control; and set job_control full
+    status is-no-job-control; and set job_control none
+    status job-control none
     command setsid npm --loglevel error --prefix "$collection_dir" run dev -- --logLevel warn </dev/null >/dev/null &
     set -l collection_pid $last_pid
     command setsid bun run --cwd "$mobile_dir" "$mobile_entry" </dev/null >/dev/null &
     set -l mobile_pid $last_pid
+    status job-control $job_control
 
     # setsid 세션은 터미널 SIGHUP을 받지 않으므로 창 닫기·종료 신호에도 두 서버 그룹을 함께 종료한다.
     function __run_grist_stop --on-signal INT --on-signal HUP --on-signal TERM --on-event fish_exit --inherit-variable collection_pid --inherit-variable mobile_pid
