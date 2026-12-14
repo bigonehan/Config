@@ -13,3 +13,4 @@ data/fish/conf.d	.config/fish/conf.d
 data/fish/functions	.config/fish/functions
 data/fish/completions	.config/fish/completions
 data/bin/zellij	.local/bin/zellij
+data/bin/ztab	.local/bin/ztab

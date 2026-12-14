@@ -17,21 +17,21 @@ alias hg "env HYGEN_TMPLS=~/.hygen/_templates hygen"
 alias prd "pnpm run dev"
 alias pd "cd /mnt/d/project"
 alias bx "bunx"
-alias tgo "/home/tree/study/typescript-go/built/local/tsgo tsc"
+alias tgo "$HOME/study/typescript-go/built/local/tsgo tsc"
 alias sup "$HOME/.config/script/update.sh"
 alias gcr 'cd (git rev-parse --show-toplevel); and git add .; and git commit'
 alias hx "helix"
 alias zed "env WAYLAND_DISPLAY= zed"
 alias mygen "bun ~/config/scripts/gen.ts"
-alias onecode "/home/tree/project/oneMono/app/script/projectManager/scripts/run-one-project.sh"
-alias onegrist "/home/tree/project/oneMono/app/script/projectManager/scripts/list-grist-rows.sh table13"
+alias onecode "$HOME/project/oneMono/app/script/projectManager/scripts/run-one-project.sh"
+alias onegrist "$HOME/project/oneMono/app/script/projectManager/scripts/list-grist-rows.sh table13"
 alias obfa "orc build-function-auto"
 # tmux work aliase
 alias st create_task_pane
 alias smt create_multiple_task
 ## functions
 function dir --wraps /usr/sbin/dir
-    if test (pwd -P) = /home/tree/project/extensions
+    if test (pwd -P) = "$HOME/project/extensions"
         command dir --hide=tauri-shorclip $argv
         return
     end
@@ -103,7 +103,7 @@ end
 alias glo 'git log --graph --format=format:"%C(bold blue)%h%C(reset) - %C(bold green)(%ar)%C(reset) %C(white)%an%C(reset)%C(bold yellow)%d%C(reset) %C(dim white)- %s%C(reset)" --all'
 
 # tmux helpers
-set -gx TMUX_CONF /home/tree/Config/data/tmux/tmux.conf
+set -gx TMUX_CONF "$HOME/Config/data/tmux/tmux.conf"
 alias tmn "tmux -f $TMUX_CONF new -s"
 alias tmg "tmux -f $TMUX_CONF attach-session -t"
 alias tmk "tmux -f $TMUX_CONF kill-session -t"
@@ -136,13 +136,13 @@ set -gx PATH $ANDROID_HOME/emulator $ANDROID_HOME/tools $ANDROID_HOME/tools/bin 
             $ANDROID_HOME/platform-tools $PATH
 
 # PNPM
-set -gx PNPM_HOME /home/tree/.local/share/pnpm
+set -gx PNPM_HOME "$HOME/.local/share/pnpm"
 if not contains $PNPM_HOME $PATH
   set -gx PATH $PNPM_HOME $PATH
 end
 
 # DENO
-set -gx DENO_INSTALL /home/tree/.deno
+set -gx DENO_INSTALL "$HOME/.deno"
 set -gx PATH $DENO_INSTALL/bin $PATH
 
 # NVM (fish용: bass/fnm 미사용 상태라 최소 이식)
@@ -150,7 +150,7 @@ set -gx NVM_DIR $HOME/.nvm
 set -q nvm_default_version; or set -gx nvm_default_version v25.8.1
 
 # ENCORE
-set -gx ENCORE_INSTALL /home/tree/.encore
+set -gx ENCORE_INSTALL "$HOME/.encore"
 set -gx PATH $ENCORE_INSTALL/bin $PATH
 
 # Cargo / extra PATH들
@@ -160,8 +160,8 @@ for p in /usr/local/bin /usr/local/sbin $HOME/.local/bin
   end
 end
 set -gx PATH $HOME/.cargo/bin $PATH
-set -gx PATH /home/tree/.local/share/bob/nvim-bin $PATH
-set -gx PATH /home/tree/project/git_date_Change/src/ $PATH
+set -gx PATH "$HOME/.local/share/bob/nvim-bin" $PATH
+set -gx PATH "$HOME/project/git_date_Change/src/" $PATH
 
 # -----------------------------
 # external init (starship / zoxide / atuin / conda)
@@ -176,8 +176,8 @@ zoxide init fish | source
 atuin init fish | source
 
 # conda (fish hook)
-if test -f /home/tree/miniconda3/bin/conda
-  /home/tree/miniconda3/bin/conda "shell.fish" "hook" 2>/dev/null | source
+if test -f "$HOME/miniconda3/bin/conda"
+  "$HOME/miniconda3/bin/conda" "shell.fish" "hook" 2>/dev/null | source
 end
 
 # -----------------------------
@@ -230,10 +230,10 @@ function codex-run
 
   set workspace_root (pwd -P)
   set user_msg (string join " " -- $argv)
-  set prompt "~/ai/rules/Agents.md를 먼저 읽고, /home/tree/project/work_helper의 작업 방식을 현재 저장소에서 그대로 따르는 코딩 에이전트로 행동해.
+  set prompt "~/ai/rules/Agents.md를 먼저 읽고, $HOME/project/work_helper의 작업 방식을 현재 저장소에서 그대로 따르는 코딩 에이전트로 행동해.
 - 현재 세션은 manager session이며 danger-full-access sandbox에서 실행된다.
 - manager session은 work_helper workflow 관리와 산출물 생성을 담당하고, 실제 구현은 work_helper 하위 Codex 세션에 위임한다.
-- 구현이 필요하면 /home/tree/project/work_helper를 통해 별도 하위 Codex 세션을 열어 위임한다.
+- 구현이 필요하면 $HOME/project/work_helper를 통해 별도 하위 Codex 세션을 열어 위임한다.
 - 하위 Codex 세션은 CODEXO_WORKSPACE_ROOT 이하 workspace만 사용해야 한다.
 - 반드시 Plan mode로 시작해서 작업 계획을 먼저 확정한다.
 - 코드 추가/수정/개선 요청이면 `request -> init(프로젝트가 아직 없을 때만 1회) -> plan -> analyze -> build -> check` 순서를 지킨다.
@@ -259,7 +259,7 @@ fish_add_path $HOME/.grok/bin
 
 
 # Added by Antigravity CLI installer
-set -gx PATH "/home/tree/.local/bin" $PATH
+set -gx PATH "$HOME/.local/bin" $PATH
 set -gx GODEBUG "http2client=0"
 function agy --wraps agy
   # [임시 비활성] ~/.local/bin/agent-rules sync --quiet

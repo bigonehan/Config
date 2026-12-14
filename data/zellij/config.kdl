@@ -3,15 +3,15 @@
 // changing these requires a restart to take effect
 plugins {
     about location="zellij:about"
-    compact-bar location="file:/home/tree/.config/zellij/plugins/zellij_stage_bar.wasm" {
-        cwd "/home/tree/Config/data/zellij"
+    compact-bar location="file:~/.config/zellij/plugins/zellij_stage_bar.wasm" {
+        cwd "~/.config/zellij"
     }
-    stage-top location="file:/home/tree/.config/zellij/plugins/zellij_stage_bar.wasm" {
-        cwd "/home/tree/Config/data/zellij"
+    stage-top location="file:~/.config/zellij/plugins/zellij_stage_bar.wasm" {
+        cwd "~/.config/zellij"
         role "top"
     }
-    stage-tabs location="file:/home/tree/.config/zellij/plugins/zellij_stage_bar.wasm" {
-        cwd "/home/tree/Config/data/zellij"
+    stage-tabs location="file:~/.config/zellij/plugins/zellij_stage_bar.wasm" {
+        cwd "~/.config/zellij"
         role "tabs"
     }
     configuration location="zellij:configuration"
@@ -522,7 +522,7 @@ keybinds preset="default" {
         bind "Shift p" { MovePaneBackwards; }
         bind "p" {
             SwitchToMode "Normal"
-            MessagePlugin "file:/home/tree/.config/zellij/plugins/zellij_stage_bar.wasm" {
+            MessagePlugin "file:~/.config/zellij/plugins/zellij_stage_bar.wasm" {
                 name "project-layout"
                 payload "dev"
             }

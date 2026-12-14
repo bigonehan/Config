@@ -13,7 +13,7 @@ function run_cdp --description 'Start the shared CDP browser and relay daemon, t
         return 127
     end
 
-    set -l script /home/tree/ai/skills/access-stagehand/scripts/stagehand.mjs
+    set -l script "$HOME/ai/skills/access-stagehand/scripts/stagehand.mjs"
     set -l options browser
     if set -q _flag_port
         set -a options --port $_flag_port

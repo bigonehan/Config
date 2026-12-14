@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Zellij 새 탭을 열어 agy(기본)에게 메시지를 보낸다.
+# 사용: ztab [--name <이름>] [--cwd <폴더>] [--agent <agy|claude|codex>] [--focus <true|false>] [--text] <메시지>
+set -eu
+
+if [[ $# -eq 0 || $1 == -h || $1 == --help ]]; then
+  cat <<'EOF'
+사용법: ztab [옵션] [--text] <메시지>
+  Zellij 새 탭에서 agy(기본)를 열고 메시지를 전송한다.
+옵션:
+  -n, --name <이름>       새 탭 이름
+  -c, --cwd <폴더>        작업 폴더
+  -l, --layout <프리셋>   레이아웃 프리셋
+  -f, --focus <true|false> 포커스 여부 (기본 false)
+  -s, --session <세션>    Zellij 세션 이름
+  --agent <agy|claude|codex> 실행할 에이전트 (기본 agy)
+  --text <메시지>         전송할 메시지
+EOF
+  exit 0
+fi
+
+bin=${BRIDGE_ZELLIJ_BIN:-$HOME/.local/bin/bridge_zellij}
+if [[ ! -x $bin ]]; then
+  bin=$(command -v bridge_zellij 2>/dev/null || true)
+fi
+if [[ -z $bin ]]; then
+  printf 'bridge_zellij 실행 파일을 찾을 수 없습니다.\n' >&2
+  exit 127
+fi
+
+args=()
+positionals=()
+has_agent=0
+has_text=0
+has_cmd=0
+
+while (( $# )); do
+  case $1 in
+    --)
+      has_cmd=1
+      args+=("$@")
+      break
+      ;;
+    --agent)
+      has_agent=1
+      args+=("$1" "${2:?--agent 값이 필요합니다}")
+      shift 2
+      ;;
+    --text)
+      has_text=1
+      args+=("$1" "${2:?--text 값이 필요합니다}")
+      shift 2
+      ;;
+    -s|--session|-n|--name|-c|--cwd|-l|--layout)
+      args+=("$1" "${2:?$1 값이 필요합니다}")
+      shift 2
+      ;;
+    -f|--focus)
+      if (( $# >= 2 )) && [[ $2 != -* ]]; then
+        args+=("$1" "$2")
+        shift 2
+      else
+        args+=("$1")
+        shift
+      fi
+      ;;
+    --no-focus)
+      args+=("$1")
+      shift
+      ;;
+    -*)
+      args+=("$1")
+      shift
+      ;;
+    *)
+      positionals+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if (( ! has_text && ${#positionals[@]} > 0 )); then
+  args+=(--text "${positionals[*]}")
+  has_text=1
+elif (( ${#positionals[@]} > 0 )); then
+  args+=("${positionals[@]}")
+fi
+
+if (( ! has_agent && ! has_cmd )); then
+  args+=(--agent agy)
+fi
+
+exec "$bin" new-tab "${args[@]}"

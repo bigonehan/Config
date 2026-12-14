@@ -4,8 +4,8 @@ function run_grist --description 'Start the web Grist collection Vite server and
         return 2
     end
 
-    set -l collection_dir /home/tree/manage_work/tools/grist/run_grist_customwidget_server
-    set -l mobile_dir /home/tree/manage_work/tools/mobile/scene_maker_mobile
+    set -l collection_dir "$HOME/manage_work/tools/grist/run_grist_customwidget_server"
+    set -l mobile_dir "$HOME/manage_work/tools/mobile/scene_maker_mobile"
     set -l mobile_entry "$mobile_dir/server/serve.ts"
     if not test -f "$collection_dir/package.json"
         echo "run_grist: project not found: $collection_dir" >&2
