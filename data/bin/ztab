@@ -180,11 +180,16 @@ EOF
 
   clean_log="$state_dir/clean.log"
   sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "$state_dir/out.log" >"$clean_log" 2>/dev/null || cp "$state_dir/out.log" "$clean_log" 2>/dev/null || :
+  saved_log="${TMPDIR:-/tmp}/ztab-err-$(date +%Y%m%d-%H%M%S)-$$.log"
+  cp "$clean_log" "$saved_log" 2>/dev/null || saved_log=""
   printf '[실패] (종료코드 %s, %ss, 탭: %s) %s\n' "$rc" "$elapsed" "$label" "${cmd_args[*]}" >&2
-  if grep -E -n '^(error(\[|:)|FAIL|FAILED|thread .* panicked|fatal:)|panicked at' "$clean_log" >/dev/null 2>&1; then
-    grep -E -A 4 '^(error(\[|:)|FAIL|FAILED|thread .* panicked|fatal:)|panicked at' "$clean_log" | head -n 40 >&2
+  if grep -E -q '^(error(\[|:)|FAIL|FAILED|thread .* panicked|fatal:)|panicked at|assertion |^  left:' "$clean_log" 2>/dev/null; then
+    grep -E -A 8 '^(error(\[|:)|FAIL|FAILED|thread .* panicked|fatal:)|panicked at|assertion |^  left:' "$clean_log" | head -n 60 >&2
   else
-    tail -n 30 "$clean_log" >&2
+    tail -n 40 "$clean_log" >&2
+  fi
+  if [[ -n $saved_log ]]; then
+    printf '전체 로그: %s\n' "$saved_log" >&2
   fi
   exit "$rc"
 fi
