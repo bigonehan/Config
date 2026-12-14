@@ -2,7 +2,7 @@
 # Zellij 새 탭을 열어 agy(기본)에게 메시지를 보내거나, 에이전트 없이 셸 명령만 실행하고 결과를 요약 반환한다.
 # 사용:
 #   ztab [--name <이름>] [--cwd <폴더>] [--agent <agy|claude|codex>] [--focus <true|false>] [--text] <메시지>
-#   ztab [--shell] [--name <이름>] [--cwd <폴더>] [--focus <true|false>] [--no-wait] [--timeout <초>] -- <명령...>
+#   ztab [--shell] [--name <이름>] [--cwd <폴더>] [--focus <true|false>] [--autoclose] [--done-keyword <패턴>] [--no-wait] [--timeout <초>] -- <명령...>
 set -eu
 
 if [[ $# -eq 0 || $1 == -h || $1 == --help ]]; then
@@ -10,7 +10,7 @@ if [[ $# -eq 0 || $1 == -h || $1 == --help ]]; then
 사용법:
   ztab [옵션] [--text] <메시지>
     Zellij 새 탭에서 agy(기본)를 열고 메시지를 전송한다.
-  ztab [--shell] [옵션] [--no-wait] [--timeout <초>] -- <명령...>
+  ztab [--shell] [옵션] [--autoclose] [--done-keyword <패턴>] [--no-wait] [--timeout <초>] -- <명령...>
     에이전트 없이 새 셸 탭에서 명령을 실행하고 완료까지 대기해 성공 1줄 또는 에러 메시지만 반환한다.
 옵션:
   -n, --name <이름>          새 탭 이름
@@ -21,6 +21,8 @@ if [[ $# -eq 0 || $1 == -h || $1 == --help ]]; then
   --agent <agy|claude|codex> 실행할 에이전트 (기본 agy)
   --text <메시지>            전송할 메시지
   --shell                    에이전트 없는 셸 실행 모드
+  --autoclose                셸 실행 모드에서 성공 완료 감지 시 탭을 자동으로 닫고 성공 메시지만 반환
+  --done-keyword <패턴>      성공 완료 판정에 추가로 확인할 출력 정규식 패턴
   --no-wait                  셸 실행 모드에서 완료 대기를 생략하고 탭 이름만 반환
   --timeout <초>             셸 실행 모드 대기 제한 시간 (기본 1800)
 EOF
@@ -44,8 +46,11 @@ has_text=0
 has_cmd=0
 shell_mode=0
 wait_result=1
+autoclose=0
+done_keyword=""
 timeout_secs=1800
 tab_name=""
+session_name="${ZELLIJ_SESSION_NAME:-}"
 
 while (( $# )); do
   case $1 in
@@ -59,6 +64,14 @@ while (( $# )); do
     --shell)
       shell_mode=1
       shift
+      ;;
+    --autoclose|--auto-close)
+      autoclose=1
+      shift
+      ;;
+    --done-keyword)
+      done_keyword=${2:?--done-keyword 값이 필요합니다}
+      shift 2
       ;;
     --no-wait)
       wait_result=0
@@ -83,7 +96,12 @@ while (( $# )); do
       args+=("$1" "$tab_name")
       shift 2
       ;;
-    -s|--session|-c|--cwd|-l|--layout)
+    -s|--session)
+      session_name=${2:?$1 값이 필요합니다}
+      args+=("$1" "$session_name")
+      shift 2
+      ;;
+    -c|--cwd|-l|--layout)
       args+=("$1" "${2:?$1 값이 필요합니다}")
       shift 2
       ;;
@@ -151,13 +169,26 @@ elapsed=\$((end_ts - start_ts))
 printf '%s\n' "\$rc" >"$state_dir/exit"
 printf '%s\n' "\$elapsed" >"$state_dir/elapsed"
 if (( rc == 0 )); then
-  printf '\n[완료] 성공 (소요 %ss)\n' "\$elapsed"
+  printf '\n[완료] 성공 (소요 %ss)\n' "\$elapsed" | tee -a "$state_dir/out.log"
 else
-  printf '\n[완료] 실패 (종료코드 %s, 소요 %ss)\n' "\$rc" "\$elapsed"
+  printf '\n[완료] 실패 (종료코드 %s, 소요 %ss)\n' "\$rc" "\$elapsed" | tee -a "$state_dir/out.log"
 fi
 touch "$state_dir/done.tmp" && mv "$state_dir/done.tmp" "$state_dir/done"
 EOF
   chmod +x "$runner"
+
+  close_opened_tab() {
+    local raw=$1
+    local tab_id=${raw#tab_}
+    [[ $tab_id =~ ^[0-9]+$ ]] || return 1
+    local zbin=${ZELLIJ_BIN:-$(command -v zellij 2>/dev/null || true)}
+    [[ -n $zbin ]] || return 1
+    if [[ -n $session_name ]]; then
+      "$zbin" --session "$session_name" action close-tab-by-id "$tab_id" >/dev/null 2>&1
+    else
+      "$zbin" action close-tab-by-id "$tab_id" >/dev/null 2>&1
+    fi
+  }
 
   opened_tab=$("$bin" new-tab "${args[@]}" -- bash "$runner")
   label=${tab_name:-$opened_tab}
@@ -173,16 +204,40 @@ EOF
 
   rc=$(cat "$state_dir/exit" 2>/dev/null || printf '1')
   elapsed=$(cat "$state_dir/elapsed" 2>/dev/null || printf '0')
-  if [[ $rc == 0 ]]; then
-    printf '[성공] (%ss, 탭: %s) %s\n' "$elapsed" "$label" "${cmd_args[*]}"
+  clean_log="$state_dir/clean.log"
+  sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "$state_dir/out.log" >"$clean_log" 2>/dev/null || cp "$state_dir/out.log" "$clean_log" 2>/dev/null || :
+
+  keyword_ok=1
+  if ! grep -Fq '[완료] 성공' "$clean_log" 2>/dev/null; then
+    keyword_ok=0
+  fi
+  if (( keyword_ok )) && [[ -n $done_keyword ]] && ! grep -E -q "$done_keyword" "$clean_log" 2>/dev/null; then
+    keyword_ok=0
+  fi
+
+  if [[ $rc == 0 && $keyword_ok == 1 ]]; then
+    closed_note=""
+    if (( autoclose )); then
+      if close_opened_tab "$opened_tab"; then
+        closed_note=", 자동닫힘"
+      else
+        closed_note=", 자동닫기실패"
+      fi
+    fi
+    printf '[성공] (%ss, 탭: %s%s) %s\n' "$elapsed" "$label" "$closed_note" "${cmd_args[*]}"
     exit 0
   fi
 
-  clean_log="$state_dir/clean.log"
-  sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "$state_dir/out.log" >"$clean_log" 2>/dev/null || cp "$state_dir/out.log" "$clean_log" 2>/dev/null || :
+  if [[ $rc == 0 && $keyword_ok == 0 ]]; then
+    rc=1
+  fi
+
   saved_log="${TMPDIR:-/tmp}/ztab-err-$(date +%Y%m%d-%H%M%S)-$$.log"
   cp "$clean_log" "$saved_log" 2>/dev/null || saved_log=""
   printf '[실패] (종료코드 %s, %ss, 탭: %s) %s\n' "$rc" "$elapsed" "$label" "${cmd_args[*]}" >&2
+  if [[ -n $done_keyword ]] && ! grep -E -q "$done_keyword" "$clean_log" 2>/dev/null; then
+    printf '완료 키워드 미검출: %s\n' "$done_keyword" >&2
+  fi
   if grep -E -q '^(error(\[|:)|FAIL|FAILED|thread .* panicked|fatal:)|panicked at|assertion |^  left:' "$clean_log" 2>/dev/null; then
     grep -E -A 8 '^(error(\[|:)|FAIL|FAILED|thread .* panicked|fatal:)|panicked at|assertion |^  left:' "$clean_log" | head -n 60 >&2
   else
