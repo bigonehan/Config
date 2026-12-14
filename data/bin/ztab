@@ -1,20 +1,28 @@
 #!/usr/bin/env bash
-# Zellij 새 탭을 열어 agy(기본)에게 메시지를 보낸다.
-# 사용: ztab [--name <이름>] [--cwd <폴더>] [--agent <agy|claude|codex>] [--focus <true|false>] [--text] <메시지>
+# Zellij 새 탭을 열어 agy(기본)에게 메시지를 보내거나, 에이전트 없이 셸 명령만 실행하고 결과를 요약 반환한다.
+# 사용:
+#   ztab [--name <이름>] [--cwd <폴더>] [--agent <agy|claude|codex>] [--focus <true|false>] [--text] <메시지>
+#   ztab [--shell] [--name <이름>] [--cwd <폴더>] [--focus <true|false>] [--no-wait] [--timeout <초>] -- <명령...>
 set -eu
 
 if [[ $# -eq 0 || $1 == -h || $1 == --help ]]; then
   cat <<'EOF'
-사용법: ztab [옵션] [--text] <메시지>
-  Zellij 새 탭에서 agy(기본)를 열고 메시지를 전송한다.
+사용법:
+  ztab [옵션] [--text] <메시지>
+    Zellij 새 탭에서 agy(기본)를 열고 메시지를 전송한다.
+  ztab [--shell] [옵션] [--no-wait] [--timeout <초>] -- <명령...>
+    에이전트 없이 새 셸 탭에서 명령을 실행하고 완료까지 대기해 성공 1줄 또는 에러 메시지만 반환한다.
 옵션:
-  -n, --name <이름>       새 탭 이름
-  -c, --cwd <폴더>        작업 폴더
-  -l, --layout <프리셋>   레이아웃 프리셋
-  -f, --focus <true|false> 포커스 여부 (기본 false)
-  -s, --session <세션>    Zellij 세션 이름
+  -n, --name <이름>          새 탭 이름
+  -c, --cwd <폴더>           작업 폴더
+  -l, --layout <프리셋>      레이아웃 프리셋
+  -f, --focus <true|false>   포커스 여부 (기본 false)
+  -s, --session <세션>       Zellij 세션 이름
   --agent <agy|claude|codex> 실행할 에이전트 (기본 agy)
-  --text <메시지>         전송할 메시지
+  --text <메시지>            전송할 메시지
+  --shell                    에이전트 없는 셸 실행 모드
+  --no-wait                  셸 실행 모드에서 완료 대기를 생략하고 탭 이름만 반환
+  --timeout <초>             셸 실행 모드 대기 제한 시간 (기본 1800)
 EOF
   exit 0
 fi
@@ -30,16 +38,35 @@ fi
 
 args=()
 positionals=()
+cmd_args=()
 has_agent=0
 has_text=0
 has_cmd=0
+shell_mode=0
+wait_result=1
+timeout_secs=1800
+tab_name=""
 
 while (( $# )); do
   case $1 in
     --)
       has_cmd=1
-      args+=("$@")
+      shell_mode=1
+      shift
+      cmd_args=("$@")
       break
+      ;;
+    --shell)
+      shell_mode=1
+      shift
+      ;;
+    --no-wait)
+      wait_result=0
+      shift
+      ;;
+    --timeout)
+      timeout_secs=${2:?--timeout 값이 필요합니다}
+      shift 2
       ;;
     --agent)
       has_agent=1
@@ -51,7 +78,12 @@ while (( $# )); do
       args+=("$1" "${2:?--text 값이 필요합니다}")
       shift 2
       ;;
-    -s|--session|-n|--name|-c|--cwd|-l|--layout)
+    -n|--name)
+      tab_name=${2:?$1 값이 필요합니다}
+      args+=("$1" "$tab_name")
+      shift 2
+      ;;
+    -s|--session|-c|--cwd|-l|--layout)
       args+=("$1" "${2:?$1 값이 필요합니다}")
       shift 2
       ;;
@@ -78,6 +110,84 @@ while (( $# )); do
       ;;
   esac
 done
+
+if (( shell_mode )); then
+  if (( ! has_cmd && ${#positionals[@]} > 0 )); then
+    cmd_args=("${positionals[@]}")
+    has_cmd=1
+  fi
+  if (( ${#cmd_args[@]} == 0 )); then
+    printf '셸 실행 모드에서는 실행할 명령이 필요합니다. 예: ztab --shell -- cargo build\n' >&2
+    exit 2
+  fi
+  if (( ! wait_result )); then
+    exec "$bin" new-tab "${args[@]}" -- "${cmd_args[@]}"
+  fi
+
+  state_dir=$(mktemp -d "${TMPDIR:-/tmp}/ztab-shell.XXXXXX")
+  cleanup() {
+    rm -rf "$state_dir"
+  }
+  trap cleanup EXIT INT TERM
+
+  quoted_cmd=""
+  for token in "${cmd_args[@]}"; do
+    printf -v q '%q' "$token"
+    quoted_cmd+="${quoted_cmd:+ }$q"
+  done
+
+  runner="$state_dir/run.sh"
+  cat >"$runner" <<EOF
+#!/usr/bin/env bash
+set +e
+start_ts=\$(date +%s)
+{
+  $quoted_cmd
+} > >(tee "$state_dir/out.log") 2>&1
+rc=\$?
+wait
+end_ts=\$(date +%s)
+elapsed=\$((end_ts - start_ts))
+printf '%s\n' "\$rc" >"$state_dir/exit"
+printf '%s\n' "\$elapsed" >"$state_dir/elapsed"
+if (( rc == 0 )); then
+  printf '\n[완료] 성공 (소요 %ss)\n' "\$elapsed"
+else
+  printf '\n[완료] 실패 (종료코드 %s, 소요 %ss)\n' "\$rc" "\$elapsed"
+fi
+touch "$state_dir/done.tmp" && mv "$state_dir/done.tmp" "$state_dir/done"
+EOF
+  chmod +x "$runner"
+
+  opened_tab=$("$bin" new-tab "${args[@]}" -- bash "$runner")
+  label=${tab_name:-$opened_tab}
+
+  deadline=$(( $(date +%s) + timeout_secs ))
+  while [[ ! -f "$state_dir/done" ]]; do
+    if (( $(date +%s) >= deadline )); then
+      printf '[실패] 시간 초과 (%ss, 탭: %s)\n' "$timeout_secs" "$label" >&2
+      exit 124
+    fi
+    sleep 0.2
+  done
+
+  rc=$(cat "$state_dir/exit" 2>/dev/null || printf '1')
+  elapsed=$(cat "$state_dir/elapsed" 2>/dev/null || printf '0')
+  if [[ $rc == 0 ]]; then
+    printf '[성공] (%ss, 탭: %s) %s\n' "$elapsed" "$label" "${cmd_args[*]}"
+    exit 0
+  fi
+
+  clean_log="$state_dir/clean.log"
+  sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "$state_dir/out.log" >"$clean_log" 2>/dev/null || cp "$state_dir/out.log" "$clean_log" 2>/dev/null || :
+  printf '[실패] (종료코드 %s, %ss, 탭: %s) %s\n' "$rc" "$elapsed" "$label" "${cmd_args[*]}" >&2
+  if grep -E -n '^(error(\[|:)|FAIL|FAILED|thread .* panicked|fatal:)|panicked at' "$clean_log" >/dev/null 2>&1; then
+    grep -E -A 4 '^(error(\[|:)|FAIL|FAILED|thread .* panicked|fatal:)|panicked at' "$clean_log" | head -n 40 >&2
+  else
+    tail -n 30 "$clean_log" >&2
+  fi
+  exit "$rc"
+fi
 
 if (( ! has_text && ${#positionals[@]} > 0 )); then
   args+=(--text "${positionals[*]}")
