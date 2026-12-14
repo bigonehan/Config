@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Config/data → 기기 설정 동기화. 기본은 확인만, --apply일 때만 바꾼다.
 #   1. links.tsv 항목을 HOME 아래에 링크 (기존 실제 파일·폴더는 <경로>.bak-<날짜>로 옮김)
-#   2. manage_work: 없으면 clone·있으면 pull, mw 연결, AI 전역 규칙·Skill·hook 동기화 (mw system sync_global_rule)
-#   3. zellij: 권한 캐시 연결, 플러그인 zellij 버전 확인, stagebar CLI 설치·권한 허용
+#   2. manage_work: 없으면 clone·있으면 pull, mw 연결, AI 전역 규칙·Skill·hook 동기화 (mw mission end system sync_global_rule)
+#   3. zellij: 권한 캐시 연결, 플러그인 zellij 버전 확인, bridge_zellij CLI 설치·권한 허용
 #   4. git hook: core.hooksPath=hooks → git pull 뒤 자동으로 sync.sh --apply
 # 사용: ./sync.sh [--apply] [--hook]   (새 기기: git clone 후 ./sync.sh --apply 한 번)
 set -u
@@ -69,17 +69,17 @@ if [ -x "$mw_src" ]; then
     [ $apply = 1 ] && mkdir -p "$HOME/.local/bin" && ln -sfn "$mw_src" "$HOME/.local/bin/mw"
   fi
   if [ $apply = 1 ]; then
-    "$mw_src" system sync_global_rule --root "$HOME/manage_work" --home "$HOME" >/dev/null || warn "mw system sync_global_rule 실패"
-    note "전역 규칙 동기화: mw system sync_global_rule"
+    "$mw_src" mission end system sync_global_rule --root "$HOME/manage_work" --home "$HOME" >/dev/null || warn "mw mission end system sync_global_rule 실패"
+    note "전역 규칙 동기화: mw mission end system sync_global_rule"
   else
-    out=$("$mw_src" system sync_global_rule --root "$HOME/manage_work" --home "$HOME" --dry-run 2>&1 | grep -o '"out_of_sync": [0-9]*' | grep -o '[0-9]*$')
-    if [ "${out:-x}" = 0 ]; then note "유지: 전역 규칙·Skill·hook"; else todo "전역 규칙·Skill·hook 동기화 (mw system sync_global_rule, 다른 항목 ${out:-?}개)"; fi
+    out=$("$mw_src" mission end system sync_global_rule --root "$HOME/manage_work" --home "$HOME" --dry_run 2>&1 | grep -o '"out_of_sync": *[0-9]*' | grep -o '[0-9]*$')
+    if [ "${out:-x}" = 0 ]; then note "유지: 전역 규칙·Skill·hook"; else todo "전역 규칙·Skill·hook 동기화 (mw mission end system sync_global_rule, 다른 항목 ${out:-?}개)"; fi
   fi
 else
   note "manage_work 없음 → 전역 규칙 동기화 건너뜀"
 fi
 
-# 3. zellij (manage_work 플러그인 소스로 stagebar 빌드)
+# 3. zellij (manage_work 플러그인 소스로 bridge_zellij 빌드)
 if command -v zellij >/dev/null; then
   if [ $apply = 1 ]; then sh "$CONFIG/data/zellij/link_permissions.sh"
   else
@@ -92,17 +92,17 @@ if command -v zellij >/dev/null; then
   # 플러그인 API는 0.x.y의 x까지 같으면 호환 → 패치 버전 차이는 무시
   [ -n "$want" ] && [ "${have%.*}" != "${want%.*}" ] && warn "zellij $have, 플러그인은 $want용 → zellij를 ${want%.*}.x로 맞추기"
   if [ -d "$plugin" ]; then
-    bin=$HOME/.local/bin/stagebar
-    if [ ! -x "$bin" ] || [ -n "$(find "$plugin/src" "$plugin/Cargo.toml" -newer "$bin" 2>/dev/null | head -1)" ]; then
-      todo "stagebar CLI 빌드 → ~/.local/bin/stagebar"
+    bin=$HOME/.local/bin/bridge_zellij
+    if [ ! -x "$bin" ] || [ -n "$(find "$plugin/src" "$plugin/Cargo.toml" "$plugin/host/src" "$plugin/host/Cargo.toml" -newer "$bin" 2>/dev/null | head -1)" ]; then
+      todo "bridge_zellij CLI 빌드 → ~/.local/bin/bridge_zellij"
       if [ $apply = 1 ]; then
-        if command -v cargo >/dev/null && (cd "$plugin" && cargo build --release --bin stagebar -q); then
-          mkdir -p "$(dirname "$bin")" && install -m 755 "$plugin/target/release/stagebar" "$bin"
-        else warn "stagebar 빌드 실패 (cargo 확인)"; fi
+        if command -v cargo >/dev/null && (cd "$plugin" && cargo build --release --bin bridge_zellij -q); then
+          mkdir -p "$(dirname "$bin")" && install -m 755 "$plugin/target/release/bridge_zellij" "$bin"
+        else warn "bridge_zellij 빌드 실패 (cargo 확인)"; fi
       fi
     fi
     # stage_bar 플러그인 권한을 미리 허용해 첫 실행 질문을 없앤다.
-    [ $apply = 1 ] && [ -x "$bin" ] && { "$bin" ensure-permissions || warn "stagebar ensure-permissions 실패"; }
+    [ $apply = 1 ] && [ -x "$bin" ] && { "$bin" ensure-permissions || warn "bridge_zellij ensure-permissions 실패"; }
   fi
 fi
 
