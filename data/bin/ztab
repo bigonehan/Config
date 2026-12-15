@@ -180,7 +180,9 @@ if (( shell_mode )); then
   parent_pid=$$
   if (( wait_result )); then
     cleanup() {
-      rm -rf "$state_dir"
+      if [[ -f "$state_dir/done" ]]; then
+        rm -rf "$state_dir"
+      fi
     }
     trap cleanup EXIT INT TERM
   fi
@@ -350,7 +352,7 @@ fi
 
 touch "\$state_dir/done.tmp" && mv "\$state_dir/done.tmp" "\$state_dir/done"
 
-if (( ! wait_result )); then
+if (( ! wait_result )) || ! kill -0 "\$parent_pid" 2>/dev/null; then
   rm -rf "\$state_dir"
   if [[ \$rc == 0 && \$keyword_ok == 1 && \$autoclose == 1 ]]; then
     zbin=\${ZELLIJ_BIN:-\$(command -v zellij 2>/dev/null || true)}
