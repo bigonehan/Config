@@ -2,7 +2,7 @@
 # Zellij 새 탭을 열어 agy(기본)에게 메시지를 보내거나, 에이전트 없이 셸 명령만 실행하고 결과를 요약 반환한다.
 # 사용:
 #   ztab [--name <이름>] [--cwd <폴더>] [--agent <agy|claude|codex>] [--focus <true|false>] [--text] <메시지>
-#   ztab [--shell] [--name <이름>] [--cwd <폴더>] [--focus <true|false>] [--autoclose] [--done-keyword <패턴>] [--no-wait] [--timeout <초>] -- <명령...>
+#   ztab [--shell] [--name <이름>] [--cwd <폴더>] [--focus <true|false>] [--tab] [--autoclose] [--done-keyword <패턴>] [--report-pane <pane>] [--no-wait] [--timeout <초>] -- <명령...>
 set -eu
 
 if [[ $# -eq 0 || $1 == -h || $1 == --help ]]; then
@@ -10,20 +10,23 @@ if [[ $# -eq 0 || $1 == -h || $1 == --help ]]; then
 사용법:
   ztab [옵션] [--text] <메시지>
     Zellij 새 탭에서 agy(기본)를 열고 메시지를 전송한다.
-  ztab [--shell] [옵션] [--autoclose] [--done-keyword <패턴>] [--no-wait] [--timeout <초>] -- <명령...>
-    에이전트 없이 새 셸 탭에서 명령을 실행하고 완료까지 대기해 성공 1줄 또는 에러 메시지만 반환한다.
+  ztab [--shell] [옵션] [--tab] [--autoclose] [--done-keyword <패턴>] [--report-pane <pane>] [--no-wait] [--timeout <초>] -- <명령...>
+    에이전트 없이 현재 탭의 스택 pane(기본) 또는 새 탭(--tab)에서 명령을 실행하고 완료까지 대기해 성공 1줄 또는 에러 메시지만 반환한다.
+    실패 시 호출자가 대기 중이 아니거나(--no-wait·이탈) 종료된 경우 셸이 보고 대상(메인) pane에 실패 요약과 로그 경로를 직접 보고한다.
 옵션:
-  -n, --name <이름>          새 탭 이름
+  -n, --name <이름>          새 탭/pane 이름
   -c, --cwd <폴더>           작업 폴더
-  -l, --layout <프리셋>      레이아웃 프리셋
+  -l, --layout <프리셋>      레이아웃 프리셋 (--shell에서는 새 탭 사용)
   -f, --focus <true|false>   포커스 여부 (기본 false)
   -s, --session <세션>       Zellij 세션 이름
   --agent <agy|claude|codex> 실행할 에이전트 (기본 agy)
   --text <메시지>            전송할 메시지
-  --shell                    에이전트 없는 셸 실행 모드
-  --autoclose                셸 실행 모드에서 성공 완료 감지 시 탭을 자동으로 닫고 성공 메시지만 반환
+  --shell                    에이전트 없는 셸 실행 모드 (기본: 현재 탭 스택 pane)
+  --tab                      셸 실행 모드에서 스택 pane 대신 새 탭 사용
+  --autoclose                셸 실행 모드에서 성공 완료 감지 시 pane/탭을 자동으로 닫고 성공 메시지만 반환
   --done-keyword <패턴>      성공 완료 판정에 추가로 확인할 출력 정규식 패턴
-  --no-wait                  셸 실행 모드에서 완료 대기를 생략하고 탭 이름만 반환
+  --report-pane <pane_id>    셸 실패 시 직접 보고할 대상 pane ID (기본: 호출자 ZELLIJ_PANE_ID)
+  --no-wait                  셸 실행 모드에서 완료 대기를 생략하고 ID만 반환 (실패 시 보고 pane으로 자동 통지)
   --timeout <초>             셸 실행 모드 대기 제한 시간 (기본 1800)
 EOF
   exit 0
@@ -39,18 +42,22 @@ if [[ -z $bin ]]; then
 fi
 
 args=()
+pane_args=()
 positionals=()
 cmd_args=()
 has_agent=0
 has_text=0
 has_cmd=0
 shell_mode=0
+use_tab=0
 wait_result=1
 autoclose=0
 done_keyword=""
 timeout_secs=1800
 tab_name=""
 session_name="${ZELLIJ_SESSION_NAME:-}"
+report_pane="${ZELLIJ_PANE_ID:-}"
+explicit_report_pane=0
 
 while (( $# )); do
   case $1 in
@@ -65,12 +72,21 @@ while (( $# )); do
       shell_mode=1
       shift
       ;;
+    --tab)
+      use_tab=1
+      shift
+      ;;
     --autoclose|--auto-close)
       autoclose=1
       shift
       ;;
     --done-keyword)
       done_keyword=${2:?--done-keyword 값이 필요합니다}
+      shift 2
+      ;;
+    --report-pane)
+      report_pane=${2:?--report-pane 값이 필요합니다}
+      explicit_report_pane=1
       shift 2
       ;;
     --no-wait)
@@ -94,28 +110,40 @@ while (( $# )); do
     -n|--name)
       tab_name=${2:?$1 값이 필요합니다}
       args+=("$1" "$tab_name")
+      pane_args+=("$1" "$tab_name")
       shift 2
       ;;
     -s|--session)
       session_name=${2:?$1 값이 필요합니다}
       args+=("$1" "$session_name")
+      pane_args+=("$1" "$session_name")
       shift 2
       ;;
-    -c|--cwd|-l|--layout)
+    -c|--cwd)
+      cwd_val=${2:?$1 값이 필요합니다}
+      args+=("$1" "$cwd_val")
+      pane_args+=("$1" "$cwd_val")
+      shift 2
+      ;;
+    -l|--layout)
+      use_tab=1
       args+=("$1" "${2:?$1 값이 필요합니다}")
       shift 2
       ;;
     -f|--focus)
       if (( $# >= 2 )) && [[ $2 != -* ]]; then
         args+=("$1" "$2")
+        pane_args+=("$1" "$2")
         shift 2
       else
         args+=("$1")
+        pane_args+=("$1")
         shift
       fi
       ;;
     --no-focus)
       args+=("$1")
+      pane_args+=("$1")
       shift
       ;;
     -*)
@@ -129,6 +157,14 @@ while (( $# )); do
   esac
 done
 
+normalize_pane_id() {
+  local raw=${1:-}
+  raw=${raw#terminal_}
+  if [[ $raw =~ ^[0-9]+$ ]]; then
+    printf 'terminal_%s' "$raw"
+  fi
+}
+
 if (( shell_mode )); then
   if (( ! has_cmd && ${#positionals[@]} > 0 )); then
     cmd_args=("${positionals[@]}")
@@ -138,15 +174,16 @@ if (( shell_mode )); then
     printf '셸 실행 모드에서는 실행할 명령이 필요합니다. 예: ztab --shell -- cargo build\n' >&2
     exit 2
   fi
-  if (( ! wait_result )); then
-    exec "$bin" new-tab "${args[@]}" -- "${cmd_args[@]}"
-  fi
 
+  report_pane=$(normalize_pane_id "$report_pane")
   state_dir=$(mktemp -d "${TMPDIR:-/tmp}/ztab-shell.XXXXXX")
-  cleanup() {
-    rm -rf "$state_dir"
-  }
-  trap cleanup EXIT INT TERM
+  parent_pid=$$
+  if (( wait_result )); then
+    cleanup() {
+      rm -rf "$state_dir"
+    }
+    trap cleanup EXIT INT TERM
+  fi
 
   quoted_cmd=""
   for token in "${cmd_args[@]}"; do
@@ -154,49 +191,226 @@ if (( shell_mode )); then
     quoted_cmd+="${quoted_cmd:+ }$q"
   done
 
+  printf -v q_label '%q' "${tab_name:-ztab-shell}"
+  printf -v q_cmd_display '%q' "${cmd_args[*]}"
+  printf -v q_done_keyword '%q' "$done_keyword"
+  printf -v q_session '%q' "$session_name"
+  printf -v q_report_pane '%q' "$report_pane"
+  printf -v q_tmpdir '%q' "${TMPDIR:-/tmp}"
+
   runner="$state_dir/run.sh"
   cat >"$runner" <<EOF
 #!/usr/bin/env bash
 set +e
+state_dir="$state_dir"
+parent_pid=$parent_pid
+wait_result=$wait_result
+autoclose=$autoclose
+explicit_report_pane=$explicit_report_pane
+label=$q_label
+cmd_display=$q_cmd_display
+done_keyword=$q_done_keyword
+session_name=$q_session
+report_pane=$q_report_pane
+err_tmpdir=$q_tmpdir
+
 start_ts=\$(date +%s)
 {
   $quoted_cmd
-} > >(tee "$state_dir/out.log") 2>&1
+} > >(tee "\$state_dir/out.log") 2>&1
 rc=\$?
 wait
 end_ts=\$(date +%s)
 elapsed=\$((end_ts - start_ts))
-printf '%s\n' "\$rc" >"$state_dir/exit"
-printf '%s\n' "\$elapsed" >"$state_dir/elapsed"
+printf '%s\n' "\$rc" >"\$state_dir/exit"
+printf '%s\n' "\$elapsed" >"\$state_dir/elapsed"
+
 if (( rc == 0 )); then
-  printf '\n[완료] 성공 (소요 %ss)\n' "\$elapsed" | tee -a "$state_dir/out.log"
+  printf '\n[완료] 성공 (소요 %ss)\n' "\$elapsed" | tee -a "\$state_dir/out.log"
 else
-  printf '\n[완료] 실패 (종료코드 %s, 소요 %ss)\n' "\$rc" "\$elapsed" | tee -a "$state_dir/out.log"
+  printf '\n[완료] 실패 (종료코드 %s, 소요 %ss)\n' "\$rc" "\$elapsed" | tee -a "\$state_dir/out.log"
 fi
-touch "$state_dir/done.tmp" && mv "$state_dir/done.tmp" "$state_dir/done"
+
+clean_log="\$state_dir/clean.log"
+sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "\$state_dir/out.log" >"\$clean_log" 2>/dev/null || cp "\$state_dir/out.log" "\$clean_log" 2>/dev/null || :
+
+keyword_ok=1
+if ! grep -Fq '[완료] 성공' "\$clean_log" 2>/dev/null; then
+  keyword_ok=0
+fi
+if (( keyword_ok )) && [[ -n \$done_keyword ]] && ! grep -E -q "\$done_keyword" "\$clean_log" 2>/dev/null; then
+  keyword_ok=0
+fi
+
+report_failure_to_pane() {
+  local saved_log=\$1
+  local final_rc=\$2
+  local zbin=\${ZELLIJ_BIN:-\$(command -v zellij 2>/dev/null || true)}
+  [[ -n \$zbin ]] || return 0
+  local -a zcmd=("\$zbin")
+  if [[ -n \$session_name ]]; then
+    zcmd+=(--session "\$session_name")
+  fi
+  local panes_json=""
+  panes_json=\$("\${zcmd[@]}" action list-panes -s -t -c -j 2>/dev/null || true)
+
+  local resolved=""
+  if [[ -n \$panes_json ]] && command -v python3 >/dev/null 2>&1; then
+    resolved=\$(printf '%s' "\$panes_json" | python3 -c '
+import json, re, sys
+report = sys.argv[1]
+self_id = sys.argv[2]
+explicit = sys.argv[3] == "1"
+try:
+    panes = json.loads(sys.stdin.read())
+except Exception:
+    sys.exit(0)
+def norm_id(v):
+    s = str(v or "").strip()
+    if s.startswith("terminal_"):
+        s = s[len("terminal_"):]
+    return int(s) if s.isdigit() else None
+def agent_kind(p):
+    cmd = str(p.get("terminal_command") or "")
+    title = str(p.get("title") or "")
+    blob = f"{cmd} {title}"
+    if re.search(r"(^|[\s/])codex(\b|$)", blob):
+        return "codex"
+    if re.search(r"(^|[\s/])(agy|claude)(\b|$)", blob):
+        return "agy"
+    return ""
+rid = norm_id(report)
+sid = norm_id(self_id)
+self_tab = next((p.get("tab_id") for p in panes if not p.get("is_plugin") and p.get("id") == sid), None)
+alive = [p for p in panes if not p.get("is_plugin") and not p.get("exited")]
+chosen = None
+if rid is not None:
+    cand = next((p for p in alive if p.get("id") == rid), None)
+    if cand and (explicit or agent_kind(cand)):
+        chosen = cand
+if chosen is None and self_tab is not None:
+    chosen = next((p for p in alive if p.get("id") != sid and p.get("tab_id") == self_tab and agent_kind(p)), None)
+if chosen is None:
+    chosen = next((p for p in alive if p.get("id") != sid and agent_kind(p)), None)
+if chosen is not None:
+    cid = chosen["id"]
+    print(f"terminal_{cid}\t{agent_kind(chosen)}")
+' "\$report_pane" "\${ZELLIJ_PANE_ID:-}" "\$explicit_report_pane" 2>/dev/null || true)
+  fi
+
+  local target=""
+  local target_agent=""
+  if [[ -n \$resolved ]]; then
+    IFS=\$'\\t' read -r target target_agent <<< "\$resolved"
+  elif (( explicit_report_pane )) && [[ -n \$report_pane ]]; then
+    target="\$report_pane"
+  fi
+  [[ -n \$target ]] || return 0
+
+  local summary=""
+  summary=\$(grep -E '^(test result: FAILED|error(\[|:)|FAIL|FAILED|thread .* panicked|fatal:)|panicked at|assertion ' "\$clean_log" 2>/dev/null | head -n 1 | tr '\r\n' '  ' | cut -c1-180)
+  if [[ -z \$summary ]]; then
+    summary=\$(tail -n 3 "\$clean_log" 2>/dev/null | tr '\r\n' '  ' | cut -c1-180)
+  fi
+  local msg="[ztab 실패] (\$label, 종료코드 \$final_rc, \${elapsed}s) \$summary"
+  if [[ -n \$saved_log ]]; then
+    msg="\$msg · 로그: \$saved_log"
+  fi
+
+  if [[ \$target_agent == codex ]]; then
+    "\${zcmd[@]}" action paste -p "\$target" -- "\$msg" >/dev/null 2>&1 || true
+    sleep 0.4
+    "\${zcmd[@]}" action write -p "\$target" 13 >/dev/null 2>&1 || true
+  elif [[ -n \$target_agent ]]; then
+    "\${zcmd[@]}" action write-chars -p "\$target" -- "\$msg" >/dev/null 2>&1 || true
+    sleep 0.4
+    "\${zcmd[@]}" action write -p "\$target" 13 >/dev/null 2>&1 || true
+  elif (( explicit_report_pane )); then
+    "\${zcmd[@]}" action write-chars -p "\$target" -- "\$msg" >/dev/null 2>&1 || true
+  fi
+}
+
+if [[ \$rc != 0 || \$keyword_ok == 0 ]]; then
+  final_rc=\$rc
+  if [[ \$final_rc == 0 ]]; then
+    final_rc=1
+  fi
+  saved_log="\$err_tmpdir/ztab-err-\$(date +%Y%m%d-%H%M%S)-\$\$.log"
+  cp "\$clean_log" "\$saved_log" 2>/dev/null || saved_log=""
+  printf '%s\n' "\$saved_log" >"\$state_dir/saved_log"
+
+  parent_alive=0
+  if (( wait_result )) && kill -0 "\$parent_pid" 2>/dev/null; then
+    parent_alive=1
+  fi
+  if (( ! parent_alive || explicit_report_pane )); then
+    report_failure_to_pane "\$saved_log" "\$final_rc"
+  fi
+fi
+
+touch "\$state_dir/done.tmp" && mv "\$state_dir/done.tmp" "\$state_dir/done"
+
+if (( ! wait_result )); then
+  rm -rf "\$state_dir"
+  if [[ \$rc == 0 && \$keyword_ok == 1 && \$autoclose == 1 ]]; then
+    zbin=\${ZELLIJ_BIN:-\$(command -v zellij 2>/dev/null || true)}
+    self_pane="terminal_\${ZELLIJ_PANE_ID#terminal_}"
+    if [[ -n \$zbin && \$self_pane =~ ^terminal_[0-9]+$ ]]; then
+      if [[ -n \$session_name ]]; then
+        "\$zbin" --session "\$session_name" action close-pane -p "\$self_pane" >/dev/null 2>&1 || true
+      else
+        "\$zbin" action close-pane -p "\$self_pane" >/dev/null 2>&1 || true
+      fi
+    fi
+  fi
+fi
 EOF
   chmod +x "$runner"
 
-  close_opened_tab() {
+  close_opened_target() {
     local raw=$1
-    local tab_id=${raw#tab_}
-    [[ $tab_id =~ ^[0-9]+$ ]] || return 1
+    local is_tab=$2
     local zbin=${ZELLIJ_BIN:-$(command -v zellij 2>/dev/null || true)}
     [[ -n $zbin ]] || return 1
+    local -a zcmd=("$zbin")
     if [[ -n $session_name ]]; then
-      "$zbin" --session "$session_name" action close-tab-by-id "$tab_id" >/dev/null 2>&1
+      zcmd+=(--session "$session_name")
+    fi
+    if (( is_tab )); then
+      local tab_id=${raw#tab_}
+      [[ $tab_id =~ ^[0-9]+$ ]] || return 1
+      "${zcmd[@]}" action close-tab-by-id "$tab_id" >/dev/null 2>&1
     else
-      "$zbin" action close-tab-by-id "$tab_id" >/dev/null 2>&1
+      local pane_id
+      pane_id=$(normalize_pane_id "$raw")
+      [[ -n $pane_id ]] || return 1
+      "${zcmd[@]}" action close-pane -p "$pane_id" >/dev/null 2>&1
     fi
   }
 
-  opened_tab=$("$bin" new-tab "${args[@]}" -- bash "$runner")
-  label=${tab_name:-$opened_tab}
+  opened_target=""
+  opened_is_tab=$use_tab
+  if (( use_tab )); then
+    opened_target=$("$bin" new-tab "${args[@]}" -- bash "$runner")
+  else
+    if opened_target=$("$bin" new-pane stack "${pane_args[@]}" -- bash "$runner" 2>/dev/null); then
+      opened_is_tab=0
+    else
+      opened_is_tab=1
+      opened_target=$("$bin" new-tab "${args[@]}" -- bash "$runner")
+    fi
+  fi
+  label=${tab_name:-$opened_target}
+
+  if (( ! wait_result )); then
+    printf '%s\n' "$opened_target"
+    exit 0
+  fi
 
   deadline=$(( $(date +%s) + timeout_secs ))
   while [[ ! -f "$state_dir/done" ]]; do
     if (( $(date +%s) >= deadline )); then
-      printf '[실패] 시간 초과 (%ss, 탭: %s)\n' "$timeout_secs" "$label" >&2
+      printf '[실패] 시간 초과 (%ss, 대상: %s)\n' "$timeout_secs" "$label" >&2
       exit 124
     fi
     sleep 0.2
@@ -205,7 +419,9 @@ EOF
   rc=$(cat "$state_dir/exit" 2>/dev/null || printf '1')
   elapsed=$(cat "$state_dir/elapsed" 2>/dev/null || printf '0')
   clean_log="$state_dir/clean.log"
-  sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "$state_dir/out.log" >"$clean_log" 2>/dev/null || cp "$state_dir/out.log" "$clean_log" 2>/dev/null || :
+  if [[ ! -f "$clean_log" ]]; then
+    sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "$state_dir/out.log" >"$clean_log" 2>/dev/null || cp "$state_dir/out.log" "$clean_log" 2>/dev/null || :
+  fi
 
   keyword_ok=1
   if ! grep -Fq '[완료] 성공' "$clean_log" 2>/dev/null; then
@@ -218,13 +434,17 @@ EOF
   if [[ $rc == 0 && $keyword_ok == 1 ]]; then
     closed_note=""
     if (( autoclose )); then
-      if close_opened_tab "$opened_tab"; then
+      if close_opened_target "$opened_target" "$opened_is_tab"; then
         closed_note=", 자동닫힘"
       else
         closed_note=", 자동닫기실패"
       fi
     fi
-    printf '[성공] (%ss, 탭: %s%s) %s\n' "$elapsed" "$label" "$closed_note" "${cmd_args[*]}"
+    target_kind="pane"
+    if (( opened_is_tab )); then
+      target_kind="탭"
+    fi
+    printf '[성공] (%ss, %s: %s%s) %s\n' "$elapsed" "$target_kind" "$label" "$closed_note" "${cmd_args[*]}"
     exit 0
   fi
 
@@ -232,9 +452,16 @@ EOF
     rc=1
   fi
 
-  saved_log="${TMPDIR:-/tmp}/ztab-err-$(date +%Y%m%d-%H%M%S)-$$.log"
-  cp "$clean_log" "$saved_log" 2>/dev/null || saved_log=""
-  printf '[실패] (종료코드 %s, %ss, 탭: %s) %s\n' "$rc" "$elapsed" "$label" "${cmd_args[*]}" >&2
+  saved_log=$(cat "$state_dir/saved_log" 2>/dev/null || true)
+  if [[ -z $saved_log || ! -f $saved_log ]]; then
+    saved_log="${TMPDIR:-/tmp}/ztab-err-$(date +%Y%m%d-%H%M%S)-$$.log"
+    cp "$clean_log" "$saved_log" 2>/dev/null || saved_log=""
+  fi
+  target_kind="pane"
+  if (( opened_is_tab )); then
+    target_kind="탭"
+  fi
+  printf '[실패] (종료코드 %s, %ss, %s: %s) %s\n' "$rc" "$elapsed" "$target_kind" "$label" "${cmd_args[*]}" >&2
   if [[ -n $done_keyword ]] && ! grep -E -q "$done_keyword" "$clean_log" 2>/dev/null; then
     printf '완료 키워드 미검출: %s\n' "$done_keyword" >&2
   fi
