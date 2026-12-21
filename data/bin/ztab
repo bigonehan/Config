@@ -116,6 +116,43 @@ def has_cargo_test_extra_positional(command):
         i += 1
     return positionals >= 2
 
+TARGET_FLAGS = {"--lib", "--bins", "--tests", "--benches", "--examples", "--all-targets"}
+
+def cargo_scope(command):
+    """cargo check/build/test 명령의 (하위 명령, 대상 플래그, 위치 인수 유무, --workspace 여부). cargo가 아니면 None."""
+    i = 0
+    while i < len(command) and ("=" in command[i] and not command[i].startswith("-") or command[i] == "env"):
+        i += 1
+    if i >= len(command) or os.path.basename(command[i]) != "cargo":
+        return None
+    i += 1
+    while i < len(command) and (command[i].startswith("+") or command[i].startswith("-")):
+        i += 2 if command[i] in CARGO_GLOBAL_VALUE_OPTS else 1
+    if i >= len(command) or command[i] not in ("check", "c", "build", "b", "test", "t"):
+        return None
+    sub = {"c": "check", "b": "build", "t": "test"}.get(command[i], command[i])
+    flags, positional, workspace = set(), False, False
+    i += 1
+    while i < len(command) and command[i] != "--":
+        tok = command[i]
+        if tok in TARGET_FLAGS:
+            flags.add(tok)
+        elif tok in ("--workspace", "--all"):
+            workspace = True
+        elif not tok.startswith("-"):
+            positional = True
+        i += 1
+    return sub, flags, positional, workspace
+
+def covers(new_key, old_key):
+    """같은 폴더에서 같은 하위 명령을 --workspace로, 시험 이름 제한 없이, 실패 대상 범위 이상으로 통과하면 앞선 실패를 덮는다."""
+    if new_key[0] != old_key[0]:
+        return False
+    new, old = cargo_scope(new_key[2]), cargo_scope(old_key[2])
+    if not new or not old or new[0] != old[0] or not new[3] or new[2]:
+        return False
+    return "--all-targets" in new[1] or old[1] <= new[1] and (old[1] or not new[1])
+
 def is_pre_exec_arg_error(command, code, log_path=""):
     if str(code) in ("0", "124"):
         return False
@@ -176,7 +213,7 @@ if event == "result":
         sys.exit(0)
     del runs[runner]
     for old in runs.values():
-        if old["key"] == run["key"] and old["status"] != "running":
+        if old["status"] != "running" and (old["key"] == run["key"] or covers(run["key"], old["key"])):
             old["status"] = "close"
 elif event == "fail":
     for old in runs.values():

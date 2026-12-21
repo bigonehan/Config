@@ -117,6 +117,27 @@ class ZtabTaskShellTests(unittest.TestCase):
             self.assertEqual(done.returncode, 1)
             self.assertIn("미해결 시험", done.stderr)
 
+    def test_wider_workspace_pass_releases_earlier_failures(self):
+        """cargo check --lib·--workspace --lib 실패 뒤 같은 폴더 cargo check --workspace --lib 통과 -> done 통과 / 다른 폴더·시험 이름 제한 통과 -> 해제 안 함."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            reg = root / "task" / "ztab"
+            fails = [["cargo", "check", "--lib"], ["cargo", "check", "--workspace", "--lib", "--message-format", "short"]]
+            for n, cmd in enumerate(fails):
+                runner = str(root / f"ztab-shell.f{n}/run.sh")
+                self.assertEqual(run_task_shell([str(reg), "start", runner, "", str(root), "", *cmd]).returncode, 0)
+                self.assertEqual(run_task_shell([str(reg), "result", runner, "101"]).returncode, 0)
+            other = str(root / "ztab-shell.o/run.sh")
+            self.assertEqual(run_task_shell([str(reg), "start", other, "", "/tmp", "", "cargo", "check", "--workspace", "--lib"]).returncode, 0)
+            self.assertEqual(run_task_shell([str(reg), "result", other, "0"]).returncode, 0)
+            blocked = subprocess.run([str(ZTAB), "--task-end", str(root / "task"), "done"], capture_output=True, text=True)
+            self.assertEqual(blocked.returncode, 1)
+            ok = str(root / "ztab-shell.ok/run.sh")
+            self.assertEqual(run_task_shell([str(reg), "start", ok, "", str(root), "", "cargo", "check", "--workspace", "--lib"]).returncode, 0)
+            self.assertEqual(run_task_shell([str(reg), "result", ok, "0"]).returncode, 0)
+            done = subprocess.run([str(ZTAB), "--task-end", str(root / "task"), "done"], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_compile_error_keyword_miss_and_timeout_still_block(self):
         cases = [
             ("101", "error[E0425]: cannot find value `x`\nerror: could not compile `mw`\n"),
