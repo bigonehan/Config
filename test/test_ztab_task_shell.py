@@ -64,6 +64,82 @@ sys.exit(1)
 
 
 class ZtabTaskShellTests(unittest.TestCase):
+    def test_shell_failure_lifetime(self):
+        cases = [
+            ("pane", [], "close-pane -p terminal_42"),
+            ("keep", ["--keep"], None),
+            ("tab", ["--tab"], "close-tab-by-id 7"),
+            ("fallback", [], "close-tab-by-id 7"),
+            ("async", ["--no-wait"], "close-pane -p terminal_42"),
+            ("timeout", ["--timeout", "0"], "close-pane -p terminal_42"),
+        ]
+        for mode, options, close in cases:
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                task = root / ".cache/manage_work/tasks/1-1"
+                bridge = root / "bridge_zellij"
+                bridge.write_text("""#!/bin/bash
+echo "$*" >> "$TMPDIR/opens"
+if [[ $1 == new-pane ]]; then
+    [[ $MODE != fallback ]] || exit 1
+    echo terminal_42
+else
+    echo tab_7
+fi
+# 시간 초과는 호출자 반환 뒤 실행기를 직접 재개한다.
+if [[ $MODE != timeout ]]; then
+    ZELLIJ_PANE_ID=42 bash "${!#}" >&2
+fi
+""")
+                zellij = root / "zellij"
+                zellij.write_text("""#!/bin/bash
+echo "$*" >> "$TMPDIR/actions"
+if [[ $* == *list-panes* ]]; then echo '[]'; fi
+""")
+                bridge.chmod(0o700)
+                zellij.chmod(0o700)
+                env = dict(os.environ, HOME=td, TMPDIR=td, MANAGE_WORK_TASK="1-1",
+                           BRIDGE_ZELLIJ_BIN=str(bridge), ZELLIJ_BIN=str(zellij),
+                           MODE=mode, ZELLIJ_PANE_ID="42", ZELLIJ_SESSION_NAME="")
+                def run(*args):
+                    return subprocess.run(args, env=env, capture_output=True, text=True, timeout=10)
+
+                result = run(ZTAB, "--shell", "--report-pane", "9", *options,
+                             "--", "bash", "-c", "echo 'error: broken'; exit 17")
+                if mode == "timeout":
+                    self.assertEqual(result.returncode, 124, result.stderr)
+                    self.assertIn("시간 초과", result.stderr)
+                    runner = next(root.glob("ztab-shell.*/run.sh"))
+                    run("bash", runner)
+                    log = Path(result.stderr.split("전체 로그: ")[1].strip())
+                    self.assertIn("error: broken", log.read_text())
+                elif mode == "async":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), "terminal_42")
+                else:
+                    self.assertEqual(result.returncode, 17, result.stderr)
+                    self.assertIn("[실패] (종료코드 17", result.stderr)
+                    self.assertIn("\nerror: broken\n", result.stderr)
+
+                saved, = root.glob("ztab-err-*.log")
+                self.assertIn("error: broken", saved.read_text())
+                if mode not in ("timeout", "async"):
+                    self.assertIn(f"전체 로그: {saved}", result.stderr)
+                actions = (root / "actions").read_text()
+                self.assertIn("write-chars -p terminal_9 -- [ztab 실패]", actions)
+                self.assertIn(f"로그: {saved}", actions)
+                done = run(ZTAB, "--task-end", task, "done")
+                self.assertEqual(done.returncode, 1)
+                self.assertIn("미해결 시험", done.stderr)
+                opens = (root / "opens").read_text().splitlines()
+                self.assertEqual("--close-on-exit" in opens[0].split(" -- ")[0].split(),
+                                 mode not in ("keep", "tab"))
+                if close:
+                    self.assertIn(close, actions)
+                    self.assertLess(actions.index(str(saved)), actions.index(close))
+                else:
+                    self.assertNotIn("action close-", actions)
+
     def test_ztab_bash_syntax(self):
         res = subprocess.run(["bash", "-n", str(ZTAB)], capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, res.stderr)
