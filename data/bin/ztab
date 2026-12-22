@@ -236,8 +236,14 @@ for runner, run in list(runs.items()):
         cmd.extend(["--session", session])
     cmd.append("action")
     if session not in sessions:
-        sessions[session] = json.loads(subprocess.check_output(
-            cmd + ["list-panes", "-s", "-t", "-c", "-j"], timeout=5))
+        result = subprocess.run(cmd + ["list-panes", "-s", "-t", "-c", "-j"],
+                                capture_output=True, text=True, timeout=5)
+        if result.returncode == 1 and ("There is no active session!" in result.stderr
+                                      or f"Session '{session}' not found" in result.stderr):
+            sessions[session] = []
+        else:
+            result.check_returncode()
+            sessions[session] = json.loads(result.stdout)
     for pane in sessions[session]:
         if not pane.get("is_plugin") and pane.get("terminal_command") in ("bash " + runner, "/bin/bash " + runner):
             subprocess.run(cmd + ["close-pane", "-p", f"terminal_{pane['id']}"], check=True, timeout=5)
@@ -457,6 +463,9 @@ session_name=$q_session
 report_pane=$q_report_pane
 err_tmpdir=$q_tmpdir
 
+if [[ -n \${ZELLIJ_PANE_ID:-} ]]; then
+  printf '%s\\n' "\$ZELLIJ_PANE_ID" >"\$state_dir/pane"
+fi
 $watch_shell
 start_ts=\$(date +%s)
 {
@@ -662,7 +671,28 @@ EOF
     exit 0
   fi
 
+  # 탭에 다른 창이 추가되어도 실행기 자신의 창만 추적한다.
+  target_alive() {
+    local -a probe=("${ZELLIJ_BIN:-zellij}")
+    [[ -z $session_name ]] || probe+=(--session "$session_name")
+    local panes runner_pane=""
+    [[ ! -f "$state_dir/pane" ]] || runner_pane=$(<"$state_dir/pane")
+    panes=$(timeout -k 1 2 "${probe[@]}" action list-panes -s -t -j 2>"$state_dir/probe.err") || return 2
+    python3 -c '
+import json, sys
+target, tab, runner = sys.argv[1:]
+panes = json.load(sys.stdin)
+if runner:
+    target, tab = runner, "0"
+field = "tab_id" if tab == "1" else "id"
+number = int(target.removeprefix("terminal_").removeprefix("tab_"))
+sys.exit(0 if any(not p.get("is_plugin") and not p.get("exited") and p.get(field) == number
+                  for p in panes) else 1)
+' "$opened_target" "$opened_is_tab" "$runner_pane" <<<"$panes" 2>"$state_dir/probe.err"
+  }
+
   deadline=$(( $(date +%s) + timeout_secs ))
+  misses=0
   while [[ ! -f "$state_dir/done" ]]; do
     if (( $(date +%s) >= deadline )); then
       touch "$state_dir/timed_out"
@@ -672,6 +702,25 @@ EOF
       printf '[실패] 시간 초과 (%ss, 대상: %s)\n전체 로그: %s\n' "$timeout_secs" "$label" "$state_dir/out.log" >&2
       exit 124
     fi
+    if target_alive; then
+      misses=0
+    else
+      probe_status=$?
+      [[ ! -f "$state_dir/done" ]] || break
+      # 빈 스냅샷·일시적인 조회 실패만 한 번 재확인한다.
+      if (( ++misses >= 2 )) || grep -Fq -e 'There is no active session!' -e "Session '$session_name' not found" "$state_dir/probe.err"; then
+        if [[ -n $registry ]]; then
+          task_shell "$registry" result "$runner" 125
+        fi
+        reason="세션 또는 실행 창 종료"
+        if (( probe_status == 2 )); then
+          reason="세션 또는 실행 창 조회 실패: $(<"$state_dir/probe.err")"
+        fi
+        printf '[실패] %s (세션: %s, 대상: %s, ID: %s)\n전체 로그: %s\n' "$reason" "${session_name:-기본}" "$label" "$opened_target" "$state_dir/out.log" >&2
+        exit 125
+      fi
+    fi
+    [[ ! -f "$state_dir/done" ]] || break
     sleep 0.2
   done
 

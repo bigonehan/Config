@@ -140,6 +140,56 @@ if [[ $* == *list-panes* ]]; then echo '[]'; fi
                 else:
                     self.assertNotIn("action close-", actions)
 
+    def test_wait_target_disappears(self):
+        for mode in ("session", "pane", "tab", "runner", "exited", "done"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                bridge = root / "bridge"
+                bridge.write_text("""#!/bin/bash
+if [[ $MODE == runner ]]; then runner=${!#}; echo 42 > "${runner%/*}/pane"; fi
+if [[ $1 == new-tab ]]; then echo tab_7; else echo terminal_42; fi
+""")
+                zellij = root / "zellij"
+                zellij.write_text("""#!/bin/bash
+[[ $1 == --session && $2 == target ]] || exit 2
+[[ $4 == list-panes ]] || exit 0
+if [[ ! -e $TMPDIR/seen ]]; then
+    touch "$TMPDIR/seen"
+    echo '[{"id":42,"tab_id":7}]'
+    exit
+fi
+case $MODE in
+    session) echo "Session 'target' not found. The following sessions are active:" >&2; exit 1 ;;
+    pane) echo '[{"id":42,"is_plugin":true},{"id":99,"tab_id":7}]' ;;
+    runner) echo '[{"id":99,"tab_id":7}]' ;;
+    tab) echo '[{"id":7,"tab_id":8}]' ;;
+    exited) echo '[{"id":42,"exited":true}]' ;;
+    done) ZELLIJ_PANE_ID=42 bash "$TMPDIR"/ztab-shell.*/run.sh >/dev/null; echo '[]' ;;
+esac
+""")
+                for script in (bridge, zellij):
+                    script.chmod(0o700)
+                env = dict(os.environ, HOME=td, TMPDIR=td, MANAGE_WORK_TASK="1-1",
+                           BRIDGE_ZELLIJ_BIN=str(bridge), ZELLIJ_BIN=str(zellij),
+                           MODE=mode, ZELLIJ_SESSION_NAME="other")
+                options = ["--tab"] if mode in ("tab", "runner") else []
+                result = subprocess.run([ZTAB, "--shell", "--session", "target", *options,
+                                         "--timeout", "60", "--", "true"],
+                                        env=env, capture_output=True, text=True, timeout=5)
+                self.assertTrue((root / "seen").exists(), result.stderr)
+                self.assertEqual(result.returncode, 0 if mode == "done" else 125, result.stderr)
+                registry = root / ".cache/manage_work/tasks/1-1/ztab/runs.json"
+                runs = json.loads(registry.read_text())
+                if mode == "done":
+                    self.assertEqual(runs, {})
+                else:
+                    self.assertIn("target", result.stderr)
+                    self.assertEqual([run["status"] for run in runs.values()], ["125"])
+                    self.assertTrue(Path(result.stderr.split("전체 로그: ")[1].strip()).exists())
+                    closed = run_task_shell([str(registry.parent), "fail"], env)
+                    self.assertEqual(closed.returncode, 0, closed.stderr)
+                    self.assertEqual(json.loads(registry.read_text()), {})
+
     def test_ztab_bash_syntax(self):
         res = subprocess.run(["bash", "-n", str(ZTAB)], capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, res.stderr)
