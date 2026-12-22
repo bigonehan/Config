@@ -435,7 +435,8 @@ if (( shell_mode )); then
   printf -v q_report_pane '%q' "$report_pane"
   printf -v q_tmpdir '%q' "${TMPDIR:-/tmp}"
 
-  runner="$state_dir/run.sh"
+  # 유지(--keep) 창은 이름을 달리해 감시 루프의 종료 창 정리 대상이 되지 않게 한다.
+  if (( autoclose )); then runner="$state_dir/run.sh"; else runner="$state_dir/keep.sh"; fi
   registry=""
   watch_shell=""
   if [[ ${MANAGE_WORK_TASK:-} =~ ^[0-9]+-[0-9]+$ ]]; then
@@ -483,7 +484,7 @@ if (( rc == 0 )) && [[ -n \$done_keyword ]] && ! grep -Eq -- "\$done_keyword" "\
   printf '완료 키워드 미검출: %s\n' "\$done_keyword" | tee -a "\$clean_log"
 fi
 if [[ -n \$registry ]]; then
-  task_shell "\$registry" result "\$state_dir/run.sh" "\$rc" "\$clean_log" || rc=1
+  task_shell "\$registry" result "$runner" "\$rc" "\$clean_log" || rc=1
 fi
 printf '%s\n' "\$rc" >"\$state_dir/exit"
 printf '%s\n' "\$elapsed" >"\$state_dir/elapsed"
