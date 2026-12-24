@@ -31,7 +31,8 @@ if [[ $# -eq 0 || $1 == -h || $1 == --help ]]; then
   --done-keyword <패턴>      성공 완료 판정에 추가로 확인할 출력 정규식 패턴
   --report-pane <pane_id>    셸 실패 시 직접 보고할 대상 pane ID (기본: 호출자 ZELLIJ_PANE_ID)
   --no-wait                  셸 실행 모드에서 완료 대기를 생략하고 ID만 반환 (실패 시 보고 pane으로 자동 통지)
-  --timeout <초>             셸 실행 모드 대기 제한 시간 (기본 1800)
+  --timeout <초>             셸 실행 모드 대기 제한 시간. 창·탭을 여는 시간 포함 (기본 1800)
+  창·탭을 여는 단계는 30초(--timeout이 더 짧으면 그 시간) 안에 끝나지 않으면 종료 코드 124로 끝낸다.
 EOF
   exit 0
 fi
@@ -39,7 +40,7 @@ fi
 # 비동기 실행기와 호출자가 공유한다. 창 번호는 재사용되므로 고유 실행기 경로로 대조한다.
 task_shell() {
   python3 - "$@" <<'PY'
-import fcntl, json, os, re, subprocess, sys
+import fcntl, json, os, re, subprocess, sys, time
 from pathlib import Path
 
 CARGO_GLOBAL_VALUE_OPTS = {"-C", "--config", "-Z", "--color"}
@@ -176,6 +177,21 @@ def is_pre_exec_arg_error(command, code, log_path=""):
         return True
     return False
 
+def runner_alive(runner):
+    # 등록 직후에는 창이 아직 실행 파일을 열지 않았을 수 있다.
+    try:
+        if time.time() - os.stat(runner).st_mtime < 60:
+            return True
+    except FileNotFoundError:
+        pass
+    for proc in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            if os.fsencode(runner) in proc.read_bytes().split(b"\0"):
+                return True
+        except OSError:
+            continue
+    return False
+
 directory, event, *args = sys.argv[1:]
 root = Path(directory)
 if event == "start":
@@ -183,7 +199,16 @@ if event == "start":
 if not root.exists():
     sys.exit(0)
 lock = os.open(root, os.O_RDONLY)
-fcntl.flock(lock, fcntl.LOCK_EX)
+deadline = time.monotonic() + 10
+while True:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+    except BlockingIOError:
+        if time.monotonic() >= deadline:
+            print(f"시험 기록 잠금 응답 없음: 10초 대기 ({root})", file=sys.stderr)
+            sys.exit(124)
+        time.sleep(0.05)
 path = root / "runs.json"
 runs = json.loads(path.read_text()) if path.exists() else {}
 
@@ -219,7 +244,10 @@ elif event == "fail":
     for old in runs.values():
         old["status"] = "close"
 elif event == "done":
-    for old in runs.values():
+    for runner, old in runs.items():
+        # 세션이 꺼지면 결과를 남기지 못한다. 실행 프로세스가 사라진 시험은 끝난 창으로 정리한다.
+        if old["status"] == "running" and not runner_alive(runner):
+            old["status"] = "close"
         if old["status"] not in ("running", "close", "124") and has_cargo_test_extra_positional(old["key"][2]):
             old["status"] = "close"
 else:
@@ -231,22 +259,24 @@ for runner, run in list(runs.items()):
     if run["status"] != "close":
         continue
     session = run["session"]
-    cmd = [os.environ.get("ZELLIJ_BIN") or "zellij"]
+    bridge = os.environ.get("BRIDGE_ZELLIJ_BIN") or os.path.expanduser("~/.local/bin/bridge_zellij")
+    env = dict(os.environ, MW_ZELLIJ_BIN=os.environ.get("ZELLIJ_BIN") or "zellij")
+    cmd = [bridge, "query", "--limit", "5", "--"]
     if session:
         cmd.extend(["--session", session])
     cmd.append("action")
     if session not in sessions:
         result = subprocess.run(cmd + ["list-panes", "-s", "-t", "-c", "-j"],
-                                capture_output=True, text=True, timeout=5)
-        if result.returncode == 1 and ("There is no active session!" in result.stderr
-                                      or f"Session '{session}' not found" in result.stderr):
+                                capture_output=True, text=True, timeout=10, env=env)
+        # 없는 세션이어도 다른 세션이 있으면 종료 코드 0과 세션 목록을 돌려준다.
+        if "There is no active session!" in result.stderr or f"Session '{session}' not found" in result.stderr:
             sessions[session] = []
         else:
             result.check_returncode()
             sessions[session] = json.loads(result.stdout)
     for pane in sessions[session]:
         if not pane.get("is_plugin") and pane.get("terminal_command") in ("bash " + runner, "/bin/bash " + runner):
-            subprocess.run(cmd + ["close-pane", "-p", f"terminal_{pane['id']}"], check=True, timeout=5)
+            subprocess.run(cmd + ["close-pane", "-p", f"terminal_{pane['id']}"], check=True, timeout=10, env=env)
     del runs[runner]
 save()
 if event == "done" and runs:
@@ -254,6 +284,60 @@ if event == "done" and runs:
         print("미해결 시험 (실행 중 또는 실패: %s): %s" %
               (run["status"], " ".join(run["key"][2])), file=sys.stderr)
     sys.exit(1)
+PY
+}
+
+# 답이 없는 서버에는 bridge_zellij가 조회 하나만 남긴다.
+zellij_query() {
+  MW_ZELLIJ_BIN=${ZELLIJ_BIN:-zellij} "$bin" query --limit 5 -- ${session_name:+--session "$session_name"} "$@"
+}
+
+# 소스가 그대로면 같은 cargo 시험은 결과가 바뀌지 않으므로 앞선 결과를 돌려준다.
+# mark: 소스 표식 출력, find: 앞선 결과 출력, save: 시험이 실제로 끝난 결과만 기록
+prior_test() {
+  python3 - "$@" <<'PY'
+import hashlib, json, os, subprocess, sys, time
+from pathlib import Path
+
+event, mark, cwd, keyword, code, elapsed, log, *command = sys.argv[1:]
+words = [w for w in command if w != "env" and not ("=" in w and not w.startswith("-"))]
+if len(words) < 2 or os.path.basename(words[0]) != "cargo" or not {"test", "t"} & set(words[1:3]):
+    sys.exit(0)
+cwd = os.path.realpath(cwd)
+root = next((d for d in [Path(cwd), *Path(cwd).parents] if (d / ".git").exists() or (d / ".jj").exists()), None)
+if root is None:
+    sys.exit(0)
+listed = subprocess.run(["rg", "--files", "--no-require-git", "--null", "-g", "!evidence", "-g", "!scripts/request/example"],
+                        cwd=root, capture_output=True, stdin=subprocess.DEVNULL)
+if listed.returncode:
+    sys.exit(0)
+digest = hashlib.sha256()
+for name in sorted(filter(None, listed.stdout.split(b"\0"))):
+    try:
+        info = os.stat(os.path.join(os.fsencode(root), name))
+    except OSError:
+        continue
+    digest.update(b"%s\0%d\0%d\0" % (name, info.st_size, info.st_mtime_ns))
+source = digest.hexdigest()
+if event == "mark":
+    print(source)
+    sys.exit(0)
+key = hashlib.sha256(json.dumps([cwd, keyword, command]).encode()).hexdigest()
+store = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ztab/tests"
+path = store / f"{key}.json"
+if event == "find":
+    if path.exists():
+        old = json.loads(path.read_text())
+        if old["source"] == source:
+            print(old["code"], old["elapsed"], old["at"], old["log"], sep="\t")
+    sys.exit(0)
+text = Path(log).read_text(encoding="utf-8", errors="replace")
+if mark != source or "test result:" not in text:
+    sys.exit(0)
+store.mkdir(parents=True, exist_ok=True)
+kept = store / f"{key}.log"
+kept.write_text(text)
+path.write_text(json.dumps(dict(source=source, code=int(code), elapsed=elapsed, at=time.strftime("%H:%M:%S"), log=str(kept))))
 PY
 }
 
@@ -391,6 +475,17 @@ while (( $# )); do
   esac
 done
 
+# 제한 시간 안에 창·탭을 열고 ID를 opened_target에 넣는다. 응답이 없으면 연 프로세스 그룹을 정리하고 124를 돌려준다.
+open_secs=30
+if (( shell_mode && timeout_secs < open_secs )); then open_secs=$timeout_secs; fi
+open_within() {
+  local code=0
+  opened_target=$(timeout -k 2 "$open_secs" "$bin" "$@") || code=$?
+  # 강제 종료(137)도 응답 없음이다.
+  (( code != 137 )) || code=124
+  return "$code"
+}
+
 normalize_pane_id() {
   local raw=${1:-}
   raw=${raw#terminal_}
@@ -431,6 +526,7 @@ if (( shell_mode )); then
   printf -v q_label '%q' "${tab_name:-ztab-shell}"
   printf -v q_cmd_display '%q' "${cmd_args[*]}"
   printf -v q_done_keyword '%q' "$done_keyword"
+  printf -v q_bin '%q' "$bin"
   printf -v q_session '%q' "$session_name"
   printf -v q_report_pane '%q' "$report_pane"
   printf -v q_tmpdir '%q' "${TMPDIR:-/tmp}"
@@ -450,7 +546,8 @@ if (( shell_mode )); then
   cat >"$runner" <<EOF
 #!/usr/bin/env bash
 set +e
-$(declare -f task_shell)
+$(declare -f task_shell zellij_query)
+bin=$q_bin
 registry=$q_registry
 state_dir="$state_dir"
 parent_pid=$parent_pid
@@ -464,16 +561,24 @@ session_name=$q_session
 report_pane=$q_report_pane
 err_tmpdir=$q_tmpdir
 
+printf '%s\\n' "\$\$" >"\$state_dir/pid.tmp" && mv "\$state_dir/pid.tmp" "\$state_dir/pid"
+# 여는 단계가 응답 없음으로 끝난 뒤 늦게 열린 창은 명령을 실행하지 않는다.
+[[ ! -f "\$state_dir/open_failed" ]] || exit 124
 if [[ -n \${ZELLIJ_PANE_ID:-} ]]; then
   printf '%s\\n' "\$ZELLIJ_PANE_ID" >"\$state_dir/pane"
 fi
 $watch_shell
 start_ts=\$(date +%s)
-{
-  ( $quoted_cmd )
-} > >(tee "\$state_dir/out.log") 2>&1
+# 명령이 띄운 배경 프로그램이 출력 통로를 물려받아도, 완료는 명령 자체의 종료로 정한다.
+exec 9> >(exec tee "\$state_dir/out.log")
+tee_pid=\$!
+( exec 9>&-; $quoted_cmd ) >&9 2>&1
 rc=\$?
-wait
+exec 9>&-
+for _ in {1..20}; do
+  kill -0 "\$tee_pid" 2>/dev/null || break
+  sleep 0.1
+done
 end_ts=\$(date +%s)
 elapsed=\$((end_ts - start_ts))
 clean_log="\$state_dir/clean.log"
@@ -498,14 +603,8 @@ fi
 report_failure_to_pane() {
   local saved_log=\$1
   local final_rc=\$2
-  local zbin=\${ZELLIJ_BIN:-\$(command -v zellij 2>/dev/null || true)}
-  [[ -n \$zbin ]] || return 0
-  local -a zcmd=("\$zbin")
-  if [[ -n \$session_name ]]; then
-    zcmd+=(--session "\$session_name")
-  fi
   local panes_json=""
-  panes_json=\$("\${zcmd[@]}" action list-panes -s -t -c -j 2>/dev/null || true)
+  panes_json=\$(zellij_query action list-panes -s -t -c -j 2>/dev/null || true)
 
   local resolved=""
   if [[ -n \$panes_json ]] && command -v python3 >/dev/null 2>&1; then
@@ -571,15 +670,15 @@ if chosen is not None:
   fi
 
   if [[ \$target_agent == codex ]]; then
-    "\${zcmd[@]}" action paste -p "\$target" -- "\$msg" >/dev/null 2>&1 || true
+    zellij_query action paste -p "\$target" -- "\$msg" >/dev/null 2>&1 || true
     sleep 0.4
-    "\${zcmd[@]}" action write -p "\$target" 13 >/dev/null 2>&1 || true
+    zellij_query action write -p "\$target" 13 >/dev/null 2>&1 || true
   elif [[ -n \$target_agent ]]; then
-    "\${zcmd[@]}" action write-chars -p "\$target" -- "\$msg" >/dev/null 2>&1 || true
+    zellij_query action write-chars -p "\$target" -- "\$msg" >/dev/null 2>&1 || true
     sleep 0.4
-    "\${zcmd[@]}" action write -p "\$target" 13 >/dev/null 2>&1 || true
+    zellij_query action write -p "\$target" 13 >/dev/null 2>&1 || true
   elif (( explicit_report_pane )); then
-    "\${zcmd[@]}" action write-chars -p "\$target" -- "\$msg" >/dev/null 2>&1 || true
+    zellij_query action write-chars -p "\$target" -- "\$msg" >/dev/null 2>&1 || true
   fi
 }
 
@@ -604,14 +703,9 @@ if (( ! wait_result )) || [[ -f "\$state_dir/timed_out" ]] || ! kill -0 "\$paren
     rm -rf "\$state_dir"
   fi
   if (( autoclose == 1 )); then
-    zbin=\${ZELLIJ_BIN:-\$(command -v zellij 2>/dev/null || true)}
     self_pane="terminal_\${ZELLIJ_PANE_ID#terminal_}"
-    if [[ -n \$zbin && \$self_pane =~ ^terminal_[0-9]+$ ]]; then
-      if [[ -n \$session_name ]]; then
-        "\$zbin" --session "\$session_name" action close-pane -p "\$self_pane" >/dev/null 2>&1 || true
-      else
-        "\$zbin" action close-pane -p "\$self_pane" >/dev/null 2>&1 || true
-      fi
+    if [[ \$self_pane =~ ^terminal_[0-9]+$ ]]; then
+      zellij_query action close-pane -p "\$self_pane" >/dev/null 2>&1 || true
     fi
   fi
 fi
@@ -621,35 +715,58 @@ EOF
   close_opened_target() {
     local raw=$1
     local is_tab=$2
-    local zbin=${ZELLIJ_BIN:-$(command -v zellij 2>/dev/null || true)}
-    [[ -n $zbin ]] || return 1
-    local -a zcmd=("$zbin")
-    if [[ -n $session_name ]]; then
-      zcmd+=(--session "$session_name")
-    fi
     if (( is_tab )); then
       local tab_id=${raw#tab_}
       [[ $tab_id =~ ^[0-9]+$ ]] || return 1
-      "${zcmd[@]}" action close-tab-by-id "$tab_id" >/dev/null 2>&1
+      zellij_query action close-tab-by-id "$tab_id" >/dev/null 2>&1
     else
       local pane_id
       pane_id=$(normalize_pane_id "$raw")
       [[ -n $pane_id ]] || return 1
-      "${zcmd[@]}" action close-pane -p "$pane_id" >/dev/null 2>&1
+      zellij_query action close-pane -p "$pane_id" >/dev/null 2>&1
     fi
   }
 
+  source_mark=""
+  if (( wait_result )); then
+    prior=$(prior_test find "" "${cwd_val:-$PWD}" "$done_keyword" "" "" "" "${cmd_args[@]}" || true)
+    if [[ -n $prior ]]; then
+      IFS=$'\t' read -r prior_code prior_elapsed prior_at prior_log <<<"$prior"
+      rm -rf "$state_dir"
+      if (( prior_code == 0 )); then
+        printf '[성공] (%ss, 재실행 없음 · 소스가 %s 실행 때와 같음) %s\n' "$prior_elapsed" "$prior_at" "${cmd_args[*]}"
+      else
+        printf '[실패] (종료코드 %s, 재실행 없음 · 소스가 %s 실행 때와 같음) %s\n전체 로그: %s\n' "$prior_code" "$prior_at" "${cmd_args[*]}" "$prior_log" >&2
+      fi
+      exit "$prior_code"
+    fi
+    source_mark=$(prior_test mark "" "${cwd_val:-$PWD}" "$done_keyword" "" "" "" "${cmd_args[@]}" || true)
+  fi
+
+  # 여는 단계와 실행 대기는 같은 시작 시각으로 잰다.
+  deadline=$(( $(date +%s) + timeout_secs ))
   opened_target=""
   opened_is_tab=$use_tab
   if [[ -n $registry ]]; then
     task_shell "$registry" start "$runner" "$session_name" "${cwd_val:-$PWD}" "$done_keyword" "${cmd_args[@]}"
   fi
+  open_failed() {
+    local code=$1
+    if (( code == 124 )); then
+      touch "$state_dir/open_failed" "$state_dir/timed_out"
+      printf '[실패] 창·탭 열기 응답 없음 (%ss 대기, 대상: %s). 명령은 시작되지 않았습니다.\n' "$open_secs" "${tab_name:-ztab-shell}" >&2
+    fi
+    if [[ -n $registry ]]; then
+      task_shell "$registry" result "$runner" "$code"
+    fi
+    exit "$code"
+  }
   open_tab() {
-    if ! opened_target=$("$bin" new-tab "${args[@]}" -- bash "$runner"); then
-      if [[ -n $registry ]]; then
-        task_shell "$registry" result "$runner" 1
-      fi
-      exit 1
+    local code=0
+    open_within new-tab "${args[@]}" -- bash "$runner" || code=$?
+    if (( code != 0 )); then
+      (( code == 124 )) || code=1
+      open_failed "$code"
     fi
   }
   if (( use_tab )); then
@@ -658,8 +775,12 @@ EOF
     if (( autoclose )); then
       pane_args+=(--close-on-exit)
     fi
-    if opened_target=$("$bin" new-pane stack "${pane_args[@]}" -- bash "$runner" 2>/dev/null); then
+    open_code=0
+    open_within new-pane stack "${pane_args[@]}" -- bash "$runner" 2>/dev/null || open_code=$?
+    if (( open_code == 0 )); then
       opened_is_tab=0
+    elif (( open_code == 124 )); then
+      open_failed 124
     else
       opened_is_tab=1
       open_tab
@@ -672,30 +793,26 @@ EOF
     exit 0
   fi
 
-  # 탭에 다른 창이 추가되어도 실행기 자신의 창만 추적한다.
-  target_alive() {
-    local -a probe=("${ZELLIJ_BIN:-zellij}")
-    [[ -z $session_name ]] || probe+=(--session "$session_name")
-    local panes runner_pane=""
-    [[ ! -f "$state_dir/pane" ]] || runner_pane=$(<"$state_dir/pane")
-    panes=$(timeout -k 1 2 "${probe[@]}" action list-panes -s -t -j 2>"$state_dir/probe.err") || return 2
-    python3 -c '
-import json, sys
-target, tab, runner = sys.argv[1:]
-panes = json.load(sys.stdin)
-if runner:
-    target, tab = runner, "0"
-field = "tab_id" if tab == "1" else "id"
-number = int(target.removeprefix("terminal_").removeprefix("tab_"))
-sys.exit(0 if any(not p.get("is_plugin") and not p.get("exited") and p.get(field) == number
-                  for p in panes) else 1)
-' "$opened_target" "$opened_is_tab" "$runner_pane" <<<"$panes" 2>"$state_dir/probe.err"
-  }
-
-  deadline=$(( $(date +%s) + timeout_secs ))
-  misses=0
+  # 창 목록을 되풀이해 묻지 않고, 실행기 프로세스가 끝나기를 기다린다.
+  runner_pid=""
+  start_by=$(( SECONDS + 10 ))
+  while :; do
+    if [[ -f "$state_dir/pid" ]]; then
+      runner_pid=$(<"$state_dir/pid")
+      break
+    fi
+    # 열린 창이 실행기를 시작하지 못하고 사라졌다. 늦게 시작해도 명령은 실행하지 않는다.
+    [[ ! -f "$state_dir/open_failed" ]] || break
+    (( $(date +%s) < deadline )) || break
+    if (( SECONDS >= start_by )); then
+      touch "$state_dir/open_failed"
+      continue
+    fi
+    sleep 0.05
+  done
   while [[ ! -f "$state_dir/done" ]]; do
-    if (( $(date +%s) >= deadline )); then
+    remaining=$(( deadline - $(date +%s) ))
+    if (( remaining <= 0 )); then
       touch "$state_dir/timed_out"
       if [[ -n $registry ]]; then
         task_shell "$registry" result "$runner" 124
@@ -703,26 +820,18 @@ sys.exit(0 if any(not p.get("is_plugin") and not p.get("exited") and p.get(field
       printf '[실패] 시간 초과 (%ss, 대상: %s)\n전체 로그: %s\n' "$timeout_secs" "$label" "$state_dir/out.log" >&2
       exit 124
     fi
-    if target_alive; then
-      misses=0
-    else
-      probe_status=$?
-      [[ ! -f "$state_dir/done" ]] || break
-      # 빈 스냅샷·일시적인 조회 실패만 한 번 재확인한다.
-      if (( ++misses >= 2 )) || grep -Fq -e 'There is no active session!' -e "Session '$session_name' not found" "$state_dir/probe.err"; then
-        if [[ -n $registry ]]; then
-          task_shell "$registry" result "$runner" 125
-        fi
-        reason="세션 또는 실행 창 종료"
-        if (( probe_status == 2 )); then
-          reason="세션 또는 실행 창 조회 실패: $(<"$state_dir/probe.err")"
-        fi
-        printf '[실패] %s (세션: %s, 대상: %s, ID: %s)\n전체 로그: %s\n' "$reason" "${session_name:-기본}" "$label" "$opened_target" "$state_dir/out.log" >&2
-        exit 125
-      fi
+    if [[ -n $runner_pid ]] && kill -0 "$runner_pid" 2>/dev/null; then
+      timeout "$remaining" tail --pid="$runner_pid" -s 0.2 -f /dev/null || true
+      continue
     fi
     [[ ! -f "$state_dir/done" ]] || break
-    sleep 0.2
+    if [[ -n $registry ]]; then
+      task_shell "$registry" result "$runner" 125
+    fi
+    reason="세션 또는 실행 창 종료"
+    [[ -n $runner_pid ]] || reason="실행 창이 명령을 시작하지 못함"
+    printf '[실패] %s (세션: %s, 대상: %s, ID: %s)\n전체 로그: %s\n' "$reason" "${session_name:-기본}" "$label" "$opened_target" "$state_dir/out.log" >&2
+    exit 125
   done
 
   rc=$(cat "$state_dir/exit" 2>/dev/null || printf '1')
@@ -730,6 +839,10 @@ sys.exit(0 if any(not p.get("is_plugin") and not p.get("exited") and p.get(field
   clean_log="$state_dir/clean.log"
   if [[ ! -f "$clean_log" ]]; then
     sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "$state_dir/out.log" >"$clean_log" 2>/dev/null || cp "$state_dir/out.log" "$clean_log" 2>/dev/null || :
+  fi
+
+  if [[ -n $source_mark ]]; then
+    prior_test save "$source_mark" "${cwd_val:-$PWD}" "$done_keyword" "$rc" "$elapsed" "$clean_log" "${cmd_args[@]}" || true
   fi
 
   if (( rc == 0 )); then
@@ -784,4 +897,10 @@ if (( ! has_agent && ! has_cmd )); then
   args+=(--agent agy)
 fi
 
-exec "$bin" new-tab "${args[@]}"
+code=0
+open_within new-tab "${args[@]}" || code=$?
+if (( code == 124 )); then
+  printf '[실패] 탭 열기 응답 없음 (%ss 대기, 대상: %s). 같은 이름의 탭이 열렸는지 확인하세요.\n' "$open_secs" "${tab_name:-agy}" >&2
+fi
+[[ -z $opened_target ]] || printf '%s\n' "$opened_target"
+exit "$code"

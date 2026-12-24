@@ -6,6 +6,7 @@ import os
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -35,6 +36,18 @@ def run_task_shell(args: list[str], env: dict[str, str] | None = None) -> subpro
         env=full_env,
         check=False,
     )
+
+
+# 창 열기 대역도 조회는 실제 bridge_zellij처럼 뒤의 zellij 인자를 그대로 넘긴다.
+QUERY = """#!/bin/bash
+if [[ $1 == query ]]; then shift 4; exec "$MW_ZELLIJ_BIN" "$@"; fi
+"""
+
+
+def make_bridge(path: Path, body: str = "") -> Path:
+    path.write_text(QUERY + body)
+    path.chmod(0o700)
+    return path
 
 
 def make_fake_zellij(tmp: Path, panes: list[dict]) -> tuple[Path, Path]:
@@ -78,8 +91,7 @@ class ZtabTaskShellTests(unittest.TestCase):
                 root = Path(td)
                 task = root / ".cache/manage_work/tasks/1-1"
                 bridge = root / "bridge_zellij"
-                bridge.write_text("""#!/bin/bash
-echo "$*" >> "$TMPDIR/opens"
+                make_bridge(bridge, """echo "$*" >> "$TMPDIR/opens"
 if [[ $1 == new-pane ]]; then
     [[ $MODE != fallback ]] || exit 1
     echo terminal_42
@@ -140,55 +152,109 @@ if [[ $* == *list-panes* ]]; then echo '[]'; fi
                 else:
                     self.assertNotIn("action close-", actions)
 
+    def test_finished_command_returns_while_background_child_holds_output(self):
+        print("명령이 끝남 + 배경 프로그램이 출력을 계속 잡음 -> 5초 안에 종료코드와 출력 반환")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bridge, zellij = root / "bridge", root / "zellij"
+            make_bridge(bridge, 'echo terminal_42\nZELLIJ_PANE_ID=42 setsid bash "${!#}" >/dev/null 2>&1 &\n')
+            zellij.write_text("""#!/bin/bash
+if [[ $* == *list-panes* ]]; then echo '[{"id":42,"tab_id":7,"is_plugin":false,"exited":false}]'; fi
+""")
+            bridge.chmod(0o700)
+            zellij.chmod(0o700)
+            env = dict(os.environ, HOME=td, TMPDIR=td, MANAGE_WORK_TASK="1-1",
+                       BRIDGE_ZELLIJ_BIN=str(bridge), ZELLIJ_BIN=str(zellij),
+                       ZELLIJ_PANE_ID="42", ZELLIJ_SESSION_NAME="")
+            started = time.monotonic()
+            result = subprocess.run([ZTAB, "--shell", "--keep", "--", "bash", "-c",
+                                     "echo 'error: 끝'; sleep 12 & exit 3"],
+                                    env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 3, result.stderr)
+            self.assertIn("\nerror: 끝\n", result.stderr)
+            self.assertLess(time.monotonic() - started, 5)
+
+    def test_same_source_returns_prior_test_result(self):
+        print("소스 그대로 같은 시험 2번 -> 실행 1번, 소스 수정 -> 다시 실행, 시험이 돌지 못한 실패 -> 다시 실행")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            project, bins = root / "project", root / "bin"
+            (project / ".git").mkdir(parents=True)
+            bins.mkdir()
+            source = project / "a.rs"
+            source.write_text("1")
+            bridge, zellij, cargo = root / "bridge", root / "zellij", bins / "cargo"
+            make_bridge(bridge, 'echo terminal_42\nZELLIJ_PANE_ID=42 bash "${!#}" >&2\n')
+            zellij.write_text("#!/bin/bash\nif [[ $* == *list-panes* ]]; then echo '[]'; fi\n")
+            cargo.write_text('#!/bin/bash\necho run >>"$TMPDIR/runs"\ncat "$TMPDIR/output"\nexit "$(<"$TMPDIR/code")"\n')
+            for program in (bridge, zellij, cargo):
+                program.chmod(0o700)
+            env = dict(os.environ, HOME=td, TMPDIR=td, BRIDGE_ZELLIJ_BIN=str(bridge), ZELLIJ_BIN=str(zellij),
+                       PATH=f"{bins}:{os.environ['PATH']}", ZELLIJ_PANE_ID="42", ZELLIJ_SESSION_NAME="")
+            env.pop("XDG_CACHE_HOME", None)
+            env.pop("MANAGE_WORK_TASK", None)
+
+            def test(output, code):
+                (root / "output").write_text(output)
+                (root / "code").write_text(str(code))
+                result = subprocess.run([ZTAB, "--shell", "--cwd", str(project), "--", "cargo", "test", "--lib", "x"],
+                                        env=env, capture_output=True, text=True, timeout=20)
+                return result, len((root / "runs").read_text().splitlines())
+
+            passed, failed = "test result: ok. 1 passed\n", "test result: FAILED. 1 failed\n"
+            result, runs = test(passed, 0)
+            self.assertEqual((result.returncode, runs), (0, 1), result.stderr)
+            result, runs = test(passed, 0)
+            self.assertEqual((result.returncode, runs), (0, 1), result.stderr)
+            self.assertIn("재실행 없음", result.stdout)
+            source.write_text("22")
+            self.assertEqual(test(failed, 101)[1], 2)
+            result, runs = test(passed, 0)
+            self.assertEqual((result.returncode, runs), (101, 2), result.stderr)
+            source.write_text("333")
+            self.assertEqual(test("error: 디스크 부족\n", 101)[1], 3)
+            result, runs = test(passed, 0)
+            self.assertEqual((result.returncode, runs), (0, 4), result.stderr)
+
     def test_wait_target_disappears(self):
-        for mode in ("session", "pane", "tab", "runner", "exited", "done"):
+        print("실행 중 창 강제 종료·창이 명령을 시작하지 못함 -> 종료코드 125, 완료 -> 0, 셋 모두 대기 중 Zellij 조회 0회")
+        for mode in ("killed", "never", "done"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
                 root = Path(td)
-                bridge = root / "bridge"
-                bridge.write_text("""#!/bin/bash
-if [[ $MODE == runner ]]; then runner=${!#}; echo 42 > "${runner%/*}/pane"; fi
+                bridge = make_bridge(root / "bridge", """
 if [[ $1 == new-tab ]]; then echo tab_7; else echo terminal_42; fi
+[[ $MODE != never ]] || exit 0
+ZELLIJ_PANE_ID=42 setsid bash "${!#}" >/dev/null 2>&1 &
+if [[ $MODE == killed ]]; then { sleep 1; kill -HUP -- -$!; } >/dev/null 2>&1 & fi
 """)
                 zellij = root / "zellij"
-                zellij.write_text("""#!/bin/bash
-[[ $1 == --session && $2 == target ]] || exit 2
-[[ $4 == list-panes ]] || exit 0
-if [[ ! -e $TMPDIR/seen ]]; then
-    touch "$TMPDIR/seen"
-    echo '[{"id":42,"tab_id":7}]'
-    exit
-fi
-case $MODE in
-    session) echo "Session 'target' not found. The following sessions are active:" >&2; exit 1 ;;
-    pane) echo '[{"id":42,"is_plugin":true},{"id":99,"tab_id":7}]' ;;
-    runner) echo '[{"id":99,"tab_id":7}]' ;;
-    tab) echo '[{"id":7,"tab_id":8}]' ;;
-    exited) echo '[{"id":42,"exited":true}]' ;;
-    done) ZELLIJ_PANE_ID=42 bash "$TMPDIR"/ztab-shell.*/run.sh >/dev/null; echo '[]' ;;
-esac
-""")
-                for script in (bridge, zellij):
-                    script.chmod(0o700)
+                zellij.write_text('#!/bin/bash\necho "$*" >> "$TMPDIR/actions"\n[[ $* != *list-panes* ]] || echo "[]"\n')
+                zellij.chmod(0o700)
                 env = dict(os.environ, HOME=td, TMPDIR=td, MANAGE_WORK_TASK="1-1",
                            BRIDGE_ZELLIJ_BIN=str(bridge), ZELLIJ_BIN=str(zellij),
                            MODE=mode, ZELLIJ_SESSION_NAME="other")
-                options = ["--tab"] if mode in ("tab", "runner") else []
-                result = subprocess.run([ZTAB, "--shell", "--session", "target", *options,
-                                         "--timeout", "60", "--", "true"],
-                                        env=env, capture_output=True, text=True, timeout=5)
-                self.assertTrue((root / "seen").exists(), result.stderr)
+                started = time.monotonic()
+                result = subprocess.run([ZTAB, "--shell", "--session", "target", "--timeout", "60",
+                                         "--", "sleep", "2" if mode == "done" else "30"],
+                                        env=env, capture_output=True, text=True, timeout=20)
+                elapsed = time.monotonic() - started
                 self.assertEqual(result.returncode, 0 if mode == "done" else 125, result.stderr)
+                actions = root / "actions"
+                asked = actions.read_text().splitlines() if actions.exists() else []
                 registry = root / ".cache/manage_work/tasks/1-1/ztab/runs.json"
                 runs = json.loads(registry.read_text())
                 if mode == "done":
+                    self.assertEqual(asked, ["--session target action close-pane -p terminal_42"])
                     self.assertEqual(runs, {})
-                else:
-                    self.assertIn("target", result.stderr)
-                    self.assertEqual([run["status"] for run in runs.values()], ["125"])
-                    self.assertTrue(Path(result.stderr.split("전체 로그: ")[1].strip()).exists())
-                    closed = run_task_shell([str(registry.parent), "fail"], env)
-                    self.assertEqual(closed.returncode, 0, closed.stderr)
-                    self.assertEqual(json.loads(registry.read_text()), {})
+                    continue
+                self.assertEqual(asked, [])
+                self.assertLess(elapsed, 4 if mode == "killed" else 14)
+                self.assertIn("target", result.stderr)
+                self.assertEqual([run["status"] for run in runs.values()], ["125"])
+                self.assertTrue(Path(result.stderr.split("전체 로그: ")[1].strip()).exists())
+                closed = run_task_shell([str(registry.parent), "fail"], env)
+                self.assertEqual(closed.returncode, 0, closed.stderr)
+                self.assertEqual(json.loads(registry.read_text()), {})
 
     def test_ztab_bash_syntax(self):
         res = subprocess.run(["bash", "-n", str(ZTAB)], capture_output=True, text=True, check=False)
@@ -311,6 +377,7 @@ esac
             )
             env = os.environ.copy()
             env["ZELLIJ_BIN"] = str(fake_zellij)
+            env["BRIDGE_ZELLIJ_BIN"] = str(make_bridge(root / "bridge"))
             done = subprocess.run(
                 [str(ZTAB), "--task-end", str(root / "task"), "done"],
                 capture_output=True,
@@ -346,6 +413,7 @@ esac
             )
             env = os.environ.copy()
             env["ZELLIJ_BIN"] = str(fake_zellij)
+            env["BRIDGE_ZELLIJ_BIN"] = str(make_bridge(root / "bridge"))
             done = subprocess.run(
                 [str(ZTAB), "--task-end", str(root / "task"), "done"],
                 capture_output=True,
