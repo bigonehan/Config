@@ -1,3 +1,3 @@
 function sync_env --description 'Sync the laptop environment'
-    command "$HOME/manage_work/tools/cli/sync_env_on_laptop/sync_env_on_laptop" $argv
+    command "$HOME/manage_work/tools/win/init_dev_env/wsl/run" sync $argv
 end
