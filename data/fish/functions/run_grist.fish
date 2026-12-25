@@ -36,6 +36,9 @@ function run_grist --description 'Grist 위젯과 모바일 통합 서버'
             echo "run_grist: $PORT 포트를 다른 서버가 사용 중입니다." >&2
             return 1
         end
+        if isatty stdin
+            set owned $pid
+        end
     else
         # dev의 준비 단계 후 셸을 bun으로 교체해 리스너만 남긴다.
         set -l mode interactive
@@ -45,14 +48,18 @@ function run_grist --description 'Grist 위젯과 모바일 통합 서버'
         command setsid bash -ec 'cd "$1"; npm run --silent --if-present predev; exec bun --watch server/serve.ts' run_grist "$dir" </dev/null >/dev/null &
         set owned $last_pid
         status job-control $mode
+    end
+    if set -q owned[1]
         function __run_grist_stop --on-signal INT --on-signal HUP --on-signal TERM --on-event fish_exit --inherit-variable owned
-            command kill -TERM -- -$owned 2>/dev/null
+            command kill -TERM -- -$owned 2>/dev/null; or command kill -TERM $owned 2>/dev/null
             for i in (seq 50)
                 command kill -0 $owned 2>/dev/null; or return
                 sleep 0.05
             end
-            command kill -KILL -- -$owned 2>/dev/null
+            command kill -KILL -- -$owned 2>/dev/null; or command kill -KILL $owned 2>/dev/null
         end
+    end
+    if not set -q rows[1]
         while not command ss -Hlnpt "sport = :$PORT" | string match -q "*pid=$owned,*"
             if not command kill -0 $owned 2>/dev/null
                 functions -e __run_grist_stop
