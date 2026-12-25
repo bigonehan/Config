@@ -93,16 +93,22 @@ if command -v zellij >/dev/null; then
   [ -n "$want" ] && [ "${have%.*}" != "${want%.*}" ] && warn "zellij $have, 플러그인은 $want용 → zellij를 ${want%.*}.x로 맞추기"
   if [ -d "$plugin" ]; then
     bin=$HOME/.local/bin/bridge_zellij
-    if [ ! -x "$bin" ] || [ -n "$(find "$plugin/src" "$plugin/Cargo.toml" "$plugin/host/src" "$plugin/host/Cargo.toml" -newer "$bin" 2>/dev/null | head -1)" ]; then
+    if [ ! -x "$bin" ] || [ -n "$(find "$plugin/src" "$plugin/Cargo.toml" "$plugin/Cargo.lock" "$plugin/host/src" "$plugin/host/Cargo.toml" -newer "$bin" 2>/dev/null | head -1)" ]; then
       todo "bridge_zellij CLI 빌드 → ~/.local/bin/bridge_zellij"
       if [ $apply = 1 ]; then
-        if command -v cargo >/dev/null && (cd "$plugin" && cargo build --release --bin bridge_zellij -q); then
-          mkdir -p "$(dirname "$bin")" && install -m 755 "$plugin/target/release/bridge_zellij" "$bin"
+        if command -v cargo >/dev/null && (cd "$plugin" && cargo build --release --target-dir "$plugin/target" --bin bridge_zellij -q); then
+          if ! { mkdir -p "$(dirname "$bin")" && install -m 755 "$plugin/target/release/bridge_zellij" "$bin"; }; then
+            warn "bridge_zellij 설치 실패 ($bin)"
+          else
+            # stage_bar 플러그인 권한을 미리 허용해 첫 실행 질문을 없앤다.
+            "$bin" ensure-permissions || warn "bridge_zellij ensure-permissions 실패"
+          fi
         else warn "bridge_zellij 빌드 실패 (cargo 확인)"; fi
       fi
+    else
+      # stage_bar 플러그인 권한을 미리 허용해 첫 실행 질문을 없앤다.
+      [ $apply = 1 ] && [ -x "$bin" ] && { "$bin" ensure-permissions || warn "bridge_zellij ensure-permissions 실패"; }
     fi
-    # stage_bar 플러그인 권한을 미리 허용해 첫 실행 질문을 없앤다.
-    [ $apply = 1 ] && [ -x "$bin" ] && { "$bin" ensure-permissions || warn "bridge_zellij ensure-permissions 실패"; }
   fi
 fi
 

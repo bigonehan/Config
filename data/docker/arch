@@ -44,8 +44,8 @@ RUN yay -S  --noconfirm ripgrep pnpm luarocks  ts-node noto-fonts-cjk fzf ripgre
 USER tree
 RUN rustup default stable
 
-# Install Rust packages
-RUN cargo install zoxide eza joshuto
+# Install Rust packages (zoxide·eza는 위 pacman에서 설치하므로 중복 빌드 제외)
+RUN cargo install joshuto
 
 # Configure .zshrc
 RUN echo 'export DISPLAY="`grep nameserver /etc/resolv.conf | sed 's/nameserver //'`:0"' >> ~/.zshrc
