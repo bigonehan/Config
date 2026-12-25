@@ -62,13 +62,18 @@ function run_grist --description 'Grist 위젯과 모바일 통합 서버'
         end
     end
 
-    for route in cartoon concept mindmap video
-        echo "$base/$route"
-    end
+    echo "- cartoon_maker : $base/cartoon"
+    echo "- gallery_concept : $base/concept"
+    echo "- mindmap : $base/mindmap"
+    echo "- scene_maker : $base/video"
     set -l interfaces (ip -o -4 addr show up scope global)
     set -l hosts (string match -rg ' tailscale0 +inet ([^/]+)/' -- $interfaces) (string match -rg ' inet ([^/]+)/' -- $interfaces) 127.0.0.1
-    echo "http://$hosts[1]:$PORT/scene/"
-    echo "$base/manage/ $PUBLIC_ORIGIN"
+    echo "- (mobile)scene_maker : http://$hosts[1]:$PORT/scene/"
+    if test -n "$PUBLIC_ORIGIN"
+        echo "- (mobile)manage_work : $PUBLIC_ORIGIN ($base/manage/)"
+    else
+        echo "- (mobile)manage_work : $base/manage/"
+    end
     set -q owned[1]; or return 0
 
     if isatty stdin
