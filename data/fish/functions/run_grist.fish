@@ -62,18 +62,24 @@ function run_grist --description 'Grist 위젯과 모바일 통합 서버'
         end
     end
 
-    echo "- cartoon_maker : $base/cartoon"
-    echo "- gallery_concept : $base/concept"
-    echo "- mindmap : $base/mindmap"
-    echo "- scene_maker : $base/video"
     set -l interfaces (ip -o -4 addr show up scope global)
     set -l hosts (string match -rg ' tailscale0 +inet ([^/]+)/' -- $interfaces) (string match -rg ' inet ([^/]+)/' -- $interfaces) 127.0.0.1
-    echo "- (mobile)scene_maker : http://$hosts[1]:$PORT/scene/"
+    set -l manage "$base/manage/"
     if test -n "$PUBLIC_ORIGIN"
-        echo "- (mobile)manage_work : $PUBLIC_ORIGIN ($base/manage/)"
-    else
-        echo "- (mobile)manage_work : $base/manage/"
+        set manage "$PUBLIC_ORIGIN ($manage)"
     end
+
+    set -l names (string pad -r 이름 cartoon_maker gallery_concept mindmap scene_maker '(mobile)scene_maker' '(mobile)manage_work')
+    set -l addresses (string pad -r 주소 "$base/cartoon" "$base/concept" "$base/mindmap" "$base/video" "http://$hosts[1]:$PORT/scene/" "$manage")
+    set -l left (string repeat -n (math (string length -V "$names[1]") + 2) ─)
+    set -l right (string repeat -n (math (string length -V "$addresses[1]") + 2) ─)
+    echo "┌$left┬$right┐"
+    echo "│ $names[1] │ $addresses[1] │"
+    echo "├$left┼$right┤"
+    for i in (seq 2 (count $names))
+        echo "│ $names[$i] │ $addresses[$i] │"
+    end
+    echo "└$left┴$right┘"
     set -q owned[1]; or return 0
 
     if isatty stdin
