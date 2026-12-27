@@ -2,4 +2,22 @@
 # Seed the local StageBar grants before the Zellij server loads its layout.
 set -e
 [ -x "$HOME/.local/bin/bridge_zellij" ] && "$HOME/.local/bin/bridge_zellij" ensure-permissions
+
+# Zellij does not expand `~` or `$HOME` in plugin `cwd` entries, so rewrite
+# `/home/tree/.config/zellij` to the current `$HOME` on machines with another home path.
+cfg="$HOME/.config/zellij/config.kdl"
+has_cfg=0
+for arg in "$@"; do
+    case "$arg" in
+        -c|--config|--config=*) has_cfg=1; break ;;
+    esac
+done
+if [ "$has_cfg" -eq 0 ] && [ "$HOME" != "/home/tree" ] && [ -r "$cfg" ]; then
+    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/zellij"
+    runtime_cfg="$cache_dir/runtime-config.kdl"
+    mkdir -p "$cache_dir"
+    sed "s|/home/tree/\\.config/zellij|$HOME/.config/zellij|g" "$cfg" > "$runtime_cfg.$$"
+    mv -f "$runtime_cfg.$$" "$runtime_cfg"
+    exec /usr/bin/zellij --config "$runtime_cfg" "$@"
+fi
 exec /usr/bin/zellij "$@"
